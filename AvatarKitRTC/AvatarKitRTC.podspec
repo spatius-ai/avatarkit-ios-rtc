@@ -48,7 +48,7 @@ Pod::Spec.new do |spec|
   # The host SDK is published to CocoaPods as SpatiusAvatarKit — `AvatarKit` was
   # already taken by someone else, and depending on that name pulls an unrelated
   # package. Its module_name is still AvatarKit, so imports are unaffected.
-  spec.dependency "SpatiusAvatarKit", "1.3.10"
+  spec.dependency "SpatiusAvatarKit", ">= 1.3.10", "< 2.0.0"
   spec.dependency "SwiftProtobuf", "1.30.0"
   # Exact pin on purpose — see the comment on the Agora dependency in Package.swift
   # (4.5.3 builds but delivers no encoded frames on a device).

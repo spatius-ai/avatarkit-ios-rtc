@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Allow compatible AvatarKit main SDK updates (`>= 1.3.10`, `< 2.0.0`) on SPM and CocoaPods, so apps can upgrade the main SDK independently of the RTC adapter.
+
 ## [1.2.1] — 2026-11-25
 
 ### Improved

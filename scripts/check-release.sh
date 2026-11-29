@@ -155,10 +155,10 @@ VERSION_LOCATIONS = [
      r'static let rtcSDKVersion = "([^"]+)"'),
     ("rtc_base", "README.md", "SPM install snippet",
      r'avatarkit-ios-rtc\.git",\s*from:\s*"([^"]+)"'),
-    ("main", "Package.swift", "avatarkit-ios-release exact",
-     r'avatarkit-ios-release\.git",\s*exact:\s*"([^"]+)"'),
+    ("main", "Package.swift", "avatarkit-ios-release minimum",
+     r'avatarkit-ios-release\.git",\s*from:\s*"([^"]+)"'),
     ("main", "AvatarKitRTC/AvatarKitRTC.podspec", "dependency SpatiusAvatarKit",
-     r'^\s*spec\.dependency\s+"SpatiusAvatarKit",\s*"([^"]+)"'),
+     r'^\s*spec\.dependency\s+"SpatiusAvatarKit",\s*">= ([^"]+)",\s*"< 2\.0\.0"\s*$'),
     ("main", "README.md", "Requirements AvatarKit",
      r'^- `AvatarKit` (\S+)'),
     ("protobuf", "Package.swift", "swift-protobuf exact",
@@ -233,7 +233,7 @@ if [[ "$mode" == "versions" ]]; then
     exit 1
 fi
 
-main_version="$(sed -nE 's/.*avatarkit-ios-release\.git",[[:space:]]*exact:[[:space:]]*"([^"]+)".*/\1/p' Package.swift | head -1)"
+main_version="$(sed -nE 's/.*avatarkit-ios-release\.git",[[:space:]]*from:[[:space:]]*"([^"]+)".*/\1/p' Package.swift | head -1)"
 protobuf_version="$(sed -nE 's/.*swift-protobuf\.git",[[:space:]]*exact:[[:space:]]*"([^"]+)".*/\1/p' Package.swift | head -1)"
 
 # ---------------------------------------------------------------------------
@@ -335,7 +335,7 @@ expected_deps = {agora_pod: [agora]}
 if pod == "AvatarKitRTC":
     expected_deps.update({
         "AvatarKitAgoraBridge": [version],
-        "SpatiusAvatarKit": [main],
+        "SpatiusAvatarKit": [f">= {main}", "< 2.0.0"],
         "SwiftProtobuf": [protobuf],
     })
 problems = []
@@ -490,7 +490,7 @@ if [[ "$mode" == "post" ]]; then
     else
     # Expected pins are the ones in Package.swift at the tag (what SPM sees).
     tag_pkg="$(git show "v$version:Package.swift" 2>/dev/null || cat Package.swift)"
-    expected_main="$(sed -nE 's/.*avatarkit-ios-release\.git",[[:space:]]*exact:[[:space:]]*"([^"]+)".*/\1/p' <<<"$tag_pkg" | head -1)"
+    expected_main="$(sed -nE 's/.*avatarkit-ios-release\.git",[[:space:]]*from:[[:space:]]*"([^"]+)".*/\1/p' <<<"$tag_pkg" | head -1)"
     spm_dir="$(mktemp -d "${tmp_root%/}/avatarkit-rtc-spm.XXXXXX")"
     mkdir -p "$spm_dir/Sources/Probe"
     cat >"$spm_dir/Sources/Probe/Probe.swift" <<'SWIFT'
@@ -526,15 +526,18 @@ EOF
     if (cd "$spm_dir" && with_retries swift package resolve >"$spm_dir/resolve.log" 2>&1); then
         echo "  (swift package resolve took $((SECONDS - spm_t0))s)"
         run_section "$spm_dir/Package.resolved" "$version" "$expected_main" "$PINNED_AGORA" <<'PY'
-import json, sys
+import json, re, sys
 path, version, main, agora = sys.argv[1:5]
 pins = {p["identity"]: p["state"].get("version") for p in json.load(open(path))["pins"]}
 for identity, want in (("avatarkit-ios-rtc", version),
                        ("avatarkit-ios-release", main),
                        ("agorartcengine_ios", agora)):
     got = pins.get(identity)
-    status = "PASS" if got == want else "FAIL"
-    suffix = "" if got == want else f" (expected {want})"
+    matches = got == want
+    if identity == "avatarkit-ios-release":
+        matches = bool(got and re.fullmatch(r"\d+\.\d+\.\d+", got) and tuple(map(int, main.split("."))) <= tuple(map(int, got.split("."))) < (2, 0, 0))
+    status = "PASS" if matches else "FAIL"
+    suffix = "" if matches else f" (expected {want}; main SDK allows compatible 1.x)"
     print(f"{status} spm resolve {identity}: {got}{suffix}")
 PY
         if picked="$(pick_simulator)"; then

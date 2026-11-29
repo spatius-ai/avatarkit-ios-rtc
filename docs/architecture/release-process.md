@@ -34,7 +34,7 @@ It covers, and requires to agree:
 - **This package's version** — both podspecs' `spec.version`, `AvatarKitRTC.podspec`'s
   dependency on `AvatarKitAgoraBridge`, `TelemetryIdentity.sdkVersion`, the demo's
   report-header mirror `TestRunner.rtcSDKVersion`, and the README install snippet.
-- **The main SDK version** — `Package.swift` (`avatarkit-ios-release`, `exact:`),
+- **The main SDK version** — `Package.swift` (`avatarkit-ios-release`, `from:`),
   the podspec's `SpatiusAvatarKit` dependency, and README Requirements.
 - **Fixed pins** — Agora exactly `4.5.2` (Package.swift, both podspecs, README),
   SwiftProtobuf (Package.swift = podspec), minimum iOS 16.0 (Package.swift, both
@@ -61,21 +61,21 @@ which is why the script exists → [ADR-0001](../decisions/0001-telemetry-versio
 The demo's `rtcSDKVersion` is a second hand-written copy for the same reason (the
 library constant is internal); the script covers it too.
 
-### Main SDK dependency — exact on both channels
+### Main SDK dependency — compatible range on both channels
 
 | Channel | Declaration |
 |---|---|
-| SPM | `.package(url: …avatarkit-ios-release.git, exact: "<main>")` (`Package.swift:15-17`) |
-| CocoaPods | `spec.dependency "SpatiusAvatarKit", "<main>"` (`AvatarKitRTC.podspec:48-51`) |
+| SPM | `.package(url: …avatarkit-ios-release.git, from: "<minimum>")` (`Package.swift:15-17`) |
+| CocoaPods | `spec.dependency "SpatiusAvatarKit", ">= <minimum>", "< 2.0.0"` (`AvatarKitRTC.podspec:48-51`) |
 
 The main SDK is published to CocoaPods as `SpatiusAvatarKit` (`AvatarKit` was
 taken); its module name is still `AvatarKit`.
 
-Unlike Android's `compileOnly` (never reaches the POM, nothing checks the host's
-version), the iOS `exact:` is enforced by the resolver: a wrong version fails at
-resolution time. The price: **a host app that depends on AvatarKit at any other
-version cannot resolve at all**, so every main-SDK bump needs a matching RTC
-release.
+Both channels accept main SDK versions `>= 1.3.10` and `< 2.0.0`. Apps can
+upgrade compatible main SDK releases independently. Raise the minimum only when
+the RTC adapter starts requiring a newer API. Verify both the minimum and the
+selected current version when changing this range, and keep the release checks
+aligned with these constraints. Consumer lockfiles record the version actually resolved.
 
 ### Agora pinned exactly to 4.5.2
 

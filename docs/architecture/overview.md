@@ -152,17 +152,15 @@ frames carry a `[4B frameSeq]` prefix while transition frames do not (`:177-186`
 
 | Distribution | Main SDK dependency | Version |
 |--------------|--------------------|---------|
-| `Package.swift:17` | `avatarkit-ios-release` → `AvatarKit` | **`exact: "1.3.6"`** |
-| `AvatarKitRTC.podspec:51` | pod **`SpatiusAvatarKit`** | **`"1.3.6"`** |
+| `Package.swift:17` | `avatarkit-ios-release` → `AvatarKit` | **`from: "1.3.10"`** |
+| `AvatarKitRTC.podspec:51` | pod **`SpatiusAvatarKit`** | **`">= 1.3.10", "< 2.0.0"`** |
 
 > The pod is named `SpatiusAvatarKit` because `AvatarKit` was taken on trunk
 > (`podspec:48-50`); its `module_name` is still `AvatarKit`, so `import` is
 > unchanged.
 
-> **Unlike Android, iOS pins the main SDK exactly.** Android declares it
-> `compileOnly`, which produces no POM constraint at all — a host on an
-> incompatible version gets no check whatsoever. Both SPM and CocoaPods here
-> enforce 1.3.6.
+> Both SPM and CocoaPods accept AvatarKit `>= 1.3.10` and `< 2.0.0`.
+> Compatible main SDK updates do not require an RTC release.
 
 Third-party deps are pinned too: SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2. The Agora pin is
 exact on purpose: with 4.5.3 the bridge builds, but on a device no encoded frames reach the
@@ -311,7 +309,7 @@ Agora delegate callbacks are `nonisolated` and hop back via
 | | `AvatarKitRTC.podspec` | `AvatarKitAgoraBridge.podspec` |
 |---|---|---|
 | Sources | `Sources/AvatarKitRTC/**/*.swift` (`:24`) | `Sources/AvatarKitAgoraBridge/**/*.{h,mm}` (`:21`) |
-| Dependencies | AvatarKitAgoraBridge 1.1.0, SpatiusAvatarKit 1.3.6, SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2 (`:47-55`) | AgoraRtcEngine_iOS 4.5.2 only (`:26`) |
+| Dependencies | AvatarKitAgoraBridge 1.2.1, SpatiusAvatarKit >= 1.3.10 and < 2.0.0, SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2 (`:47-55`) | AgoraRtcEngine_iOS 4.5.2 only (`:26`) |
 | Extra config | `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`, declared **twice** (`:37-42`) | `c++17` + `libc++` (`:27-30`) |
 
 **The split is required, not stylistic** (`RTC:41-43`, `Bridge:6-8`): the Swift
