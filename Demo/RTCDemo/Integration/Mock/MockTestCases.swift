@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import AvatarKit
 import AvatarKitRTC
 
@@ -721,6 +722,61 @@ enum MockTestCases {
 
     // MARK: - Aggregate
 
+    static let drivingMode: [TestCase] = [
+        TestCase(id: "mock.mode.coexist", name: "Direct, backend and RTC views coexist independently",
+                 group: "Mock: Driving Mode", timeoutMs: 10_000) { ctx in
+            guard let container = ctx.avatarView.superview else {
+                throw AssertionError(message: "RTC view is not attached")
+            }
+            let direct = AvatarView(avatar: ctx.avatar, drivingServiceMode: .direct)
+            let backend = AvatarView(avatar: ctx.avatar, drivingServiceMode: .backend)
+            let width = container.bounds.width / 3
+            direct.frame = CGRect(x: 0, y: 0, width: width, height: container.bounds.height)
+            backend.frame = CGRect(x: width * 2, y: 0, width: width, height: container.bounds.height)
+            container.addSubview(direct)
+            container.addSubview(backend)
+            defer {
+                direct.controller.close()
+                direct.removeFromSuperview()
+                backend.removeFromSuperview()
+            }
+            await ctx.wait(2_000)
+            try ctx.assert(ctx.player.isConnected, "RTC remains connected alongside other modes")
+            try ctx.assert(direct.controller.drivingServiceMode == .direct, "direct mode retained")
+            try ctx.assert(backend.controller.drivingServiceMode == .backend, "backend mode retained")
+            try await backend.controller.setDrivingServiceMode(.direct)
+            try await backend.controller.setDrivingServiceMode(.backend)
+            try ctx.assert(ctx.avatarView.controller.drivingServiceMode == .rtc, "switching sibling leaves RTC unchanged")
+            try ctx.assert(ctx.player.isConnected, "switching sibling leaves RTC connected")
+            await ctx.wait(1_000)
+            ctx.log("three real views created; sibling switching does not retire RTC")
+        },
+        TestCase(id: "mock.mode.switch-and-reconnect",
+                 name: "Same view switches RTC → backend → RTC and rejects old driver callbacks",
+                 group: "Mock: Driving Mode", timeoutMs: 10_000) { ctx in
+            let view = ctx.avatarView
+            let controller = view.controller
+            let generation = controller.drivingModeGeneration
+            try await controller.setDrivingServiceMode(.backend)
+            try ctx.assert(!ctx.player.isConnected, "old RTC provider must be disconnected")
+            try ctx.assert(view.controller === controller, "mode change must retain the controller")
+            try ctx.assert(controller.drivingModeGeneration == generation + 1, "driver generation must advance")
+            let id = controller.yieldAudioData(ctx.pcmData.prefix(3_200), end: true)
+            try ctx.assert(!id.isEmpty, "backend input must work after switching")
+            try await controller.setDrivingServiceMode(.rtc)
+            let provider = MockRTCProvider()
+            let replacement = AvatarPlayer(provider: provider, avatarView: view)
+            try await replacement.connect(MockConnectionConfig())
+            let oldCount = ctx.player.sessionSummary.totalFrames
+            ctx.mock?.injectAnimationFrame(dummyProtobuf(), frameSeq: 9_999, isStart: true)
+            await ctx.wait(200)
+            try ctx.assert(ctx.player.sessionSummary.totalFrames == oldCount, "old driver must not accept late frames")
+            try ctx.assert(replacement.isConnected, "replacement RTC driver must stay connected")
+            await replacement.disconnect()
+            ctx.log("same view retained; old RTC retired; backend input accepted; new RTC connected")
+        },
+    ]
+
     static let all: [TestCase] =
         idle +
         speakingSequential +
@@ -732,7 +788,7 @@ enum MockTestCases {
         playerEvents +
         playerGuards +
         providerLifecycle +
-        streamStats
+        streamStats + drivingMode
 }
 
 /// Sentinel config the mock provider accepts. Conforms to RTCConnectionConfig

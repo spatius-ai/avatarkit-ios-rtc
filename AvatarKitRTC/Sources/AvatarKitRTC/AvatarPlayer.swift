@@ -1,5 +1,5 @@
 import Foundation
-import AvatarKit
+@_spi(RTC) import AvatarKit
 import AgoraRtcKit
 
 /// Configuration for AvatarPlayer.
@@ -114,36 +114,43 @@ public enum AvatarPlayerEvent: Sendable {
     /// Last (packetsLost, packetsReceived) reading, for delta computation.
     private var previousTransportCounters: (lost: Int?, received: Int?)?
 
-    /// Fail fast unless avatarkit was initialized with ``DrivingServiceMode/rtc``.
-    ///
-    /// The mode is what every telemetry record carries as `dsm`. RTC-driven
-    /// sessions are indistinguishable from ordinary `backend` ones without it, so
-    /// a wrong mode here silently poisons the dashboards for the whole session —
-    /// and silently, in a way nobody notices until someone tries to read RTC
-    /// numbers weeks later. That is worth refusing to start over: the fix is one
-    /// argument at `initialize`, and it can only be applied before any data is
-    /// produced.
-    ///
-    /// Traps rather than warns deliberately: with a warning the misconfiguration
-    /// ships. `preconditionFailure` (not `assertionFailure`) so it also traps in
-    /// release builds — an integrator shipping the wrong mode is exactly the case
-    /// this exists to catch, and that build is a release one.
-    ///
-    /// Note `AvatarSDK.configuration` is non-optional with a `.direct` default, so
-    /// "never initialized" and "initialized with the default mode" look identical
-    /// here; the message covers both.
-    private static func assertRtcMode() {
-        let mode = AvatarSDK.configuration.drivingServiceMode
-        guard mode != .rtc else { return }
-        preconditionFailure(
-            """
-            AvatarPlayer requires avatarkit to be initialized with \
-            drivingServiceMode: .rtc, but it is .\(mode.rawValue). All telemetry from \
-            this session would be reported under that mode, making RTC traffic \
-            indistinguishable from it. Call AvatarSDK.initialize(appID:configuration:) \
-            with drivingServiceMode: .rtc before constructing AvatarPlayer.
-            """
-        )
+    private let drivingModeGeneration: UInt64
+    private let driverOwner = UUID()
+    private var canUseView: Bool {
+        avatarView.controller.drivingServiceMode == .rtc &&
+        avatarView.controller.drivingModeGeneration == drivingModeGeneration &&
+        !avatarView.controller.isSwitchingDrivingServiceMode
+    }
+
+    private var isCurrentDriver: Bool {
+        canUseView && avatarView.controller.drivingModeOwner == driverOwner
+    }
+
+    private func claimDriver() throws {
+        guard canUseView, avatarView.controller.drivingModeOwner == nil ||
+                avatarView.controller.drivingModeOwner == driverOwner else {
+            throw NSError(domain: "AvatarKitRTC.DrivingMode", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "The view is unavailable or already has an active RTC player."])
+        }
+        avatarView.controller.drivingModeOwner = driverOwner
+        avatarView.controller.drivingModeCleanup = { [weak self] in await self?.retireForModeChange() }
+    }
+
+    private func releaseDriver() {
+        guard avatarView.controller.drivingModeOwner == driverOwner else { return }
+        avatarView.controller.drivingModeOwner = nil
+        avatarView.controller.drivingModeCleanup = nil
+    }
+
+    private func retireForModeChange() async {
+        stopTransportStatsSampling()
+        animationHandler.dispose()
+        await provider.disconnect() // External engines detach without leaving the host's channel.
+        // The native mode switch generates the tail and resumes idle.
+        _isConnected = false
+        hasPublishedAudio = false
+        hasActiveAnimationSession = false
+        isTrackingPrimed = false
     }
 
     public init(
@@ -151,9 +158,10 @@ public enum AvatarPlayerEvent: Sendable {
         avatarView: AvatarView,
         options: AvatarPlayerOptions = AvatarPlayerOptions()
     ) {
-        // Before anything else: a wrong driving mode mislabels every record this
-        // session emits, and it can only be corrected at AvatarSDK.initialize().
-        Self.assertRtcMode()
+        // Validate the bound view; other views may use different drivers.
+        precondition(avatarView.controller.drivingServiceMode == .rtc,
+                     "AvatarPlayer requires a view configured with drivingServiceMode: .rtc")
+        self.drivingModeGeneration = avatarView.controller.drivingModeGeneration
         TelemetryIdentity.claim()
 
         self.provider = provider
@@ -168,7 +176,7 @@ public enum AvatarPlayerEvent: Sendable {
         // renderer the internal loop yields, and `renderFrame(nil, startIdle:
         // true)` releases ownership back to idle.
 
-        let adapter = ViewRendererAdapter(view: avatarView)
+        let adapter = ViewRendererAdapter(view: avatarView, owner: driverOwner)
         var handlerConfig = AnimationHandlerConfig()
         handlerConfig.enableJitterBuffer = options.enableJitterBuffer
         handlerConfig.maxBufferDelayMs = options.maxBufferDelayMs
@@ -190,10 +198,12 @@ public enum AvatarPlayerEvent: Sendable {
     // MARK: - Public API
 
     public func connect(_ config: RTCConnectionConfig) async throws {
+        guard canUseView else { throw CancellationError() }
         guard !_isConnected else {
             throw AvatarPlayerError.alreadyConnected
         }
 
+        try claimDriver()
         lastConnectionConfig = config
         connectStartTime = nowMs()
         Telemetry.event("rtc_connect_start", level: .info, ["provider": providerName])
@@ -201,6 +211,7 @@ public enum AvatarPlayerEvent: Sendable {
         do {
             await setupAnimationCallbacks()
             try await provider.connect(config)
+            guard isCurrentDriver else { await provider.disconnect(); throw CancellationError() }
             _isConnected = true
             sessionStartTime = nowMs()
             stallCount = 0
@@ -213,6 +224,7 @@ public enum AvatarPlayerEvent: Sendable {
                 "duration": Int(nowMs() - connectStartTime),
             ])
         } catch {
+            releaseDriver()
             Telemetry.event("rtc_connect_failed", level: .error, [
                 "provider": providerName,
                 "reason": String(describing: error),
@@ -241,6 +253,7 @@ public enum AvatarPlayerEvent: Sendable {
     /// - Note: The provider must be an `AgoraProvider`. Do not mix with
     ///   `connect(_:)` — the managed and external-engine paths are exclusive.
     public func attach(to engine: AgoraRtcEngineKit) throws {
+        guard canUseView else { throw CancellationError() }
         guard !_isConnected else {
             throw AvatarPlayerError.alreadyConnected
         }
@@ -248,6 +261,7 @@ public enum AvatarPlayerEvent: Sendable {
             throw AvatarPlayerError.externalEngineUnsupported
         }
 
+        try claimDriver()
         Telemetry.event("rtc_attach_start", level: .info, ["provider": providerName])
         // Wire up the animation/render callbacks exactly as connect() does —
         // without this the SEI payloads would be parsed but never rendered.
@@ -263,6 +277,7 @@ public enum AvatarPlayerEvent: Sendable {
             startTransportStatsSampling()
             Telemetry.event("rtc_attach_success", level: .info, ["provider": providerName])
         } catch {
+            releaseDriver()
             Telemetry.event("rtc_attach_failed", level: .error, [
                 "provider": providerName,
                 "reason": String(describing: error),
@@ -275,12 +290,14 @@ public enum AvatarPlayerEvent: Sendable {
     /// SDK's observer and returns the avatar to idle, but never touches the
     /// host's engine (no leaveChannel / destroy).
     public func detach() async {
+        guard isCurrentDriver else { return }
         guard _isConnected, let agora = provider as? AgoraProvider else { return }
         stopTransportStatsSampling()
         agora.detachExternalEngine()
         animationHandler.dispose()
         await playTransitionToIdle()
         _isConnected = false
+        releaseDriver()
         Telemetry.event("rtc_detached", level: .info, ["provider": providerName])
     }
 
@@ -293,9 +310,11 @@ public enum AvatarPlayerEvent: Sendable {
             frameCount: Self.DISCONNECT_TRANSITION_FRAMES
         )
         for frame in transitionFrames {
+            guard isCurrentDriver else { return }
             avatarView.renderFrameSync(frame, startIdle: false)
             try? await Task.sleep(nanoseconds: Self.DISCONNECT_TRANSITION_FRAME_INTERVAL_NS)
         }
+        guard isCurrentDriver else { return }
         avatarView.renderFrameSync(nil, startIdle: true)
         // This runs after the handler has been disposed, so its callback will
         // not report the return to idle; the player is the single source of
@@ -304,6 +323,7 @@ public enum AvatarPlayerEvent: Sendable {
     }
 
     public func disconnect() async {
+        guard isCurrentDriver else { return }
         guard _isConnected else { return }
 
         if hasPublishedAudio {
@@ -313,9 +333,11 @@ public enum AvatarPlayerEvent: Sendable {
         stopTransportStatsSampling()
         let summary = animationHandler.getSessionSummary()
         await provider.disconnect()
+        guard isCurrentDriver else { return }
         animationHandler.dispose()
         await playTransitionToIdle()
         _isConnected = false
+        releaseDriver()
 
         let sessionDuration = sessionStartTime > 0 ? Int(nowMs() - sessionStartTime) : 0
 
@@ -457,7 +479,7 @@ public enum AvatarPlayerEvent: Sendable {
 
     private func setupProviderEvents() {
         provider.setEventHandler { [weak self] event in
-            guard let self else { return }
+            guard let self, self.isCurrentDriver else { return }
             switch event {
             case .connected:
                 self._isConnected = true
@@ -481,6 +503,7 @@ public enum AvatarPlayerEvent: Sendable {
     }
 
     fileprivate func handleAnimationData(_ data: Data, metadata: AnimationFrameMetadata) {
+        guard isCurrentDriver else { return }
         if !hasActiveAnimationSession {
             if !isTrackingPrimed {
                 animationHandler.resetTracking()
@@ -497,17 +520,20 @@ public enum AvatarPlayerEvent: Sendable {
     }
 
     fileprivate func handleTransition(_ data: Data, count: Int) {
+        guard isCurrentDriver else { return }
         conversationCount += 1
         sampleTransportStats()
         animationHandler.handleTransitionData(data, frameCount: count)
     }
 
     fileprivate func handleTransitionEnd(_ data: Data, count: Int) {
+        guard isCurrentDriver else { return }
         sampleTransportStats()
         animationHandler.handleTransitionToIdle(data, frameCount: count)
     }
 
     fileprivate func handleIdleStart() {
+        guard isCurrentDriver else { return }
         // Idle packets can race with start-transition packets.
         if animationHandler.isInTransition {
             hasActiveAnimationSession = false
@@ -522,6 +548,7 @@ public enum AvatarPlayerEvent: Sendable {
     }
 
     fileprivate func handleStreamStats(_ stats: RTCStreamStats) {
+        guard isCurrentDriver else { return }
         recordStreamStats(stats)
     }
 
@@ -734,12 +761,18 @@ public enum AvatarPlayerError: LocalizedError {
 @available(iOS 16.0, *)
 @MainActor private final class ViewRendererAdapter: AvatarRendererAdapter {
     private weak var view: AvatarView?
+    private let generation: UInt64
+    private let owner: UUID
+    private var active: Bool { view?.controller.drivingModeGeneration == generation && view?.controller.drivingServiceMode == .rtc && view?.controller.drivingModeOwner == owner }
 
-    init(view: AvatarView) {
+    init(view: AvatarView, owner: UUID) {
+        self.owner = owner
         self.view = view
+        self.generation = view.controller.drivingModeGeneration
     }
 
     func addSpeakingRound(_ frames: [Data]) {
+        guard active else { return }
         // Optional selector matches Web's optional API and preserves older host SDK compatibility.
         let selector = NSSelectorFromString("addSpeakingRound:")
         guard let view, view.responds(to: selector) else { return }
@@ -747,6 +780,7 @@ public enum AvatarPlayerError: LocalizedError {
     }
 
     func renderFromProtobuf(_ data: Data) {
+        guard active else { return }
         do {
             try view?.renderFromProtobufSync(data)
         } catch {
@@ -755,6 +789,7 @@ public enum AvatarPlayerError: LocalizedError {
     }
 
     func renderFrame(_ frame: Frame?, startIdle: Bool) {
+        guard active else { return }
         view?.renderFrameSync(frame, startIdle: startIdle)
     }
 
@@ -773,7 +808,7 @@ public enum AvatarPlayerError: LocalizedError {
     }
 
     func isReady() -> Bool {
-        view != nil
+        active && view != nil
     }
 }
 

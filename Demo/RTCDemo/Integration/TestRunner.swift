@@ -56,9 +56,8 @@ final class TestRunner {
         AvatarSDK.initialize(
             appID: appId,
             configuration: Configuration(
-                // AvatarPlayer asserts RTC mode, and only the first initialize() in a
-                // process takes effect — opening this screen first used to crash.
-                drivingServiceMode: .rtc,
+                // Default stays direct; the RTC view below explicitly selects its own mode.
+                drivingServiceMode: .direct,
                 logLevel: .warning
             )
         )
@@ -81,7 +80,7 @@ final class TestRunner {
         }
 
         container.subviews.forEach { $0.removeFromSuperview() }
-        let avatarView = AvatarView(avatar: avatar)
+        let avatarView = AvatarView(avatar: avatar, drivingServiceMode: .rtc)
         avatarView.translatesAutoresizingMaskIntoConstraints = false
         avatarView.backgroundColor = .black
         container.addSubview(avatarView)
@@ -128,6 +127,7 @@ final class TestRunner {
             player: player,
             provider: provider,
             avatarView: avatarView,
+            avatar: avatar,
             connection: firstConn,
             pcmData: pcmData,
             backend: backend,
@@ -467,6 +467,7 @@ final class TestContextImpl: TestContext {
     let player: AvatarPlayer
     let provider: RTCProvider
     let avatarView: AvatarView
+    let avatar: Avatar
     var connection: AgoraConnection
     let pcmData: Data
     let mock: MockRTCProvider?
@@ -490,6 +491,7 @@ final class TestContextImpl: TestContext {
     init(player: AvatarPlayer,
          provider: RTCProvider,
          avatarView: AvatarView,
+         avatar: Avatar,
          connection: AgoraConnection,
          pcmData: Data,
          backend: DemoBackend,
@@ -498,6 +500,7 @@ final class TestContextImpl: TestContext {
         self.player = player
         self.provider = provider
         self.avatarView = avatarView
+        self.avatar = avatar
         self.connection = connection
         self.pcmData = pcmData
         self.backend = backend

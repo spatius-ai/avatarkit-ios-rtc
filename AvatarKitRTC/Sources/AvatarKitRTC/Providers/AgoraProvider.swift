@@ -22,6 +22,21 @@ import AvatarKitAgoraBridge
     // holds a strong ref only for the session lifetime and drops it (engine = nil)
     // in `detachExternalEngine` without destroying — the host owns the real lifecycle.
     private var engine: AgoraRtcEngineKit?
+    private var isDisconnecting = false
+    // Agora's process-wide engine must finish destruction before another managed connect.
+    private static var engineDestruction: Task<Void, Never>?
+
+    private static func destroyManagedEngine() async {
+        if let pending = engineDestruction { await pending.value; return }
+        let task = Task.detached(priority: .userInitiated) {
+            // Agora documents destroy() as synchronous and requiring a background thread.
+            AgoraRtcEngineKit.destroy()
+        }
+        engineDestruction = task
+        await task.value
+        engineDestruction = nil
+    }
+
 
     /// The native Agora `AgoraRtcEngineKit`, or nil if not connected.
     public override func getNativeClient() -> Any? { engine }
@@ -60,6 +75,8 @@ import AvatarKitAgoraBridge
         guard let cfg = config as? AgoraConnectionConfig else {
             throw AgoraProviderError.invalidConfig("Expected AgoraConnectionConfig")
         }
+        if let pending = Self.engineDestruction { await pending.value }
+        guard !isDisconnecting else { throw AgoraProviderError.invalidConfig("Engine is disconnecting") }
         if engine != nil {
             logger.warn("Engine already created; disconnect first")
             return
@@ -119,6 +136,12 @@ import AvatarKitAgoraBridge
     }
 
     public override func disconnect() async {
+        if isDisconnecting {
+            if let pending = Self.engineDestruction { await pending.value }
+            return
+        }
+        isDisconnecting = true
+        defer { isDisconnecting = false }
         // In external-engine mode the host owns the RTC lifecycle: never leave
         // the channel or destroy the engine. Route to detach instead.
         if isExternalEngine {
@@ -135,7 +158,9 @@ import AvatarKitAgoraBridge
             kit.leaveChannel(nil)
         }
         if engine != nil {
-            AgoraRtcEngineKit.destroy()
+            let began = ProcessInfo.processInfo.systemUptime
+            await Self.destroyManagedEngine()
+            logger.info("Managed engine teardown finished off main thread in \((ProcessInfo.processInfo.systemUptime - began) * 1000)ms")
         }
         engine = nil
         hasJoined = false
@@ -185,6 +210,9 @@ import AvatarKitAgoraBridge
     }
 
     public func attachExternalEngine(_ externalEngine: AgoraRtcEngineKit) throws {
+        guard !isDisconnecting, Self.engineDestruction == nil else {
+            throw AgoraProviderError.invalidConfig("Engine teardown is in progress; await disconnect() first")
+        }
         if engine != nil {
             throw AgoraProviderError.invalidConfig(
                 "Engine already set; call disconnect()/detachExternalEngine() first")

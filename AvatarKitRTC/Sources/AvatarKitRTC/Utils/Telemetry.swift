@@ -92,6 +92,7 @@ enum Telemetry {
     ) {
         var merged = labels.mapValues { $0.spiValue }
         merged["service_module"] = .string("rtc")
+        merged["dsm"] = .string("rtc")
         TelemetryRecorder.shared.record(
             channel: "metric",
             name: name,
@@ -100,7 +101,7 @@ enum Telemetry {
                 // Recorded as the host receives them, so a label that is meant
                 // to stay a number is visibly still a number here.
                 "labels": labels.mapValues { $0.recordedValue }
-                    .merging(["service_module": "rtc"]) { current, _ in current },
+                    .merging(["service_module": "rtc", "dsm": "rtc"]) { current, _ in current },
             ]
         )
         RTCTelemetry.metric(name, value, labels: merged)
@@ -117,6 +118,7 @@ enum Telemetry {
         attrs: [String: Any] = [:],
         serverTraceparent: String? = nil
     ) -> PlaybackTrace? {
+        let attrs = attrs.merging(["dsm": "rtc"]) { _, new in new }
         TelemetryRecorder.shared.record(
             channel: "trace",
             name: "playback_trace_start",
@@ -185,6 +187,6 @@ enum Telemetry {
     }
 
     private static func common() -> [String: Sendable] {
-        ["service_module": "rtc"]
+        ["service_module": "rtc", "dsm": "rtc"]
     }
 }

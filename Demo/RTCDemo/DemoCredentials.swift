@@ -53,6 +53,32 @@ enum DemoCredentials {
 
     static var isConfigured: Bool { agentServer != nil }
 
+    /// Same session-token API and payload as web-sdk/demo.
+    static func fetchSessionToken() async throws -> String {
+        guard let url = Bundle.main.url(forResource: "DemoSecrets", withExtension: "plist"),
+              let data = try? Data(contentsOf: url),
+              let secrets = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let key = secrets["API_KEY"] as? String, !key.isEmpty else {
+            throw NSError(domain: "DemoToken", code: 0, userInfo: [NSLocalizedDescriptionKey: "Set API_KEY in DemoSecrets.plist for Direct mode"])
+        }
+        var request = URLRequest(url: URL(string: "https://console.us-west.spatius.ai/v1/console/session-tokens")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue(key, forHTTPHeaderField: "X-Api-Key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["expireAt": Int(Date().timeIntervalSince1970) + 3600, "modelVersion": ""])
+        let (body, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw NSError(domain: "DemoToken", code: status, userInfo: [NSLocalizedDescriptionKey: "Session token request failed (HTTP \(status))"])
+        }
+        guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let token = json["sessionToken"] as? String, !token.isEmpty else {
+            throw NSError(domain: "DemoToken", code: 0, userInfo: [NSLocalizedDescriptionKey: "Session token missing from response"])
+        }
+        return token
+    }
+
     /// Ask the agent server to mint a channel and token for `avatarID`.
     static func fetchAgora(avatarID: String) async throws -> Agora {
         guard let base = agentServer else { throw Failure.missingEndpoint }

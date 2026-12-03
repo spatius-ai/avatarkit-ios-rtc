@@ -54,6 +54,7 @@ protocol TestContext: AnyObject {
     var player: AvatarPlayer { get }
     var provider: RTCProvider { get }
     var avatarView: AvatarView { get }
+    var avatar: Avatar { get }
     var connection: AgoraConnection { get }
 
     /// Non-nil when the runner is using `MockRTCProvider`. Mock-only tests

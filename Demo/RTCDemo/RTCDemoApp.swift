@@ -3,6 +3,8 @@ import AVFoundation
 
 @main
 struct RTCDemoApp: App {
+    @State private var memoryProbeFinished = false
+
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback)
     }
@@ -10,8 +12,17 @@ struct RTCDemoApp: App {
     var body: some Scene {
         WindowGroup {
             NavigationStack {
-                LauncherView()
+                if ProcessInfo.processInfo.arguments.contains("--probe-mode-memory") && !memoryProbeFinished {
+                    RTCTestView()
+                } else if ProcessInfo.processInfo.arguments.contains("--probe-mode-teardown") {
+                    RTCTestView()
+                } else if ProcessInfo.processInfo.arguments.contains("--run-mode-tests") {
+                    IntegrationTestView(modesOnly: true)
+                } else {
+                    LauncherView()
+                }
             }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ModeMemoryProbeFinished"))) { _ in memoryProbeFinished = true }
         }
     }
 }
@@ -19,6 +30,9 @@ struct RTCDemoApp: App {
 struct LauncherView: View {
     var body: some View {
         List {
+            NavigationLink("Mode Switching Test") {
+                IntegrationTestView(modesOnly: true)
+            }
             NavigationLink {
                 RTCTestView()
             } label: {

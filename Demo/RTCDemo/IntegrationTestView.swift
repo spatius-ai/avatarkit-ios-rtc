@@ -4,6 +4,7 @@ import Combine
 
 struct IntegrationTestView: View {
     @StateObject private var vm = IntegrationTestViewModel()
+    var modesOnly = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,7 +36,7 @@ struct IntegrationTestView: View {
 
             HStack(spacing: 8) {
                 Button(vm.isRunning ? "Running..." : (vm.mode == .mock ? "Run Mock" : "Run Live")) {
-                    vm.runAll()
+                    vm.runAll(modesOnly: modesOnly)
                 }
                     .buttonStyle(.borderedProminent)
                     .disabled(vm.isRunning
@@ -75,7 +76,12 @@ struct IntegrationTestView: View {
                 .padding(.vertical, 8)
             }
         }
-        .navigationTitle("RTC Integration Test")
+        .navigationTitle(modesOnly ? "Mode Switching Test" : "RTC Integration Test")
+        .task {
+            if modesOnly && ProcessInfo.processInfo.arguments.contains("--run-mode-tests") {
+                vm.runAll(modesOnly: true)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -181,7 +187,7 @@ final class IntegrationTestViewModel: ObservableObject {
 
     private var runner: TestRunner?
 
-    func runAll() {
+    func runAll(modesOnly: Bool = false) {
         guard !isRunning else { return }
         let trimmedAvatar = avatarID.trimmingCharacters(in: .whitespaces)
         let trimmedApp    = appID.trimmingCharacters(in: .whitespaces)
@@ -195,7 +201,7 @@ final class IntegrationTestViewModel: ObservableObject {
 
         let cases: [TestCase]
         switch mode {
-        case .mock: cases = MockTestCases.all
+        case .mock: cases = modesOnly ? MockTestCases.drivingMode : MockTestCases.all
         case .live: cases = TestCases.all
         }
         totalCount = cases.count
@@ -236,6 +242,9 @@ final class IntegrationTestViewModel: ObservableObject {
             let total = finalResults.count
             self.summary = "\(passed)/\(total) passed" + (failed > 0 ? ", \(failed) failed" : "")
             self.reportText = TestRunner.generateReport(mode: runner.mode, results: finalResults)
+            if let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? self.reportText.write(to: directory.appendingPathComponent("rtc-mode-report.txt"), atomically: true, encoding: .utf8)
+            }
             self.isRunning = false
             self.runner = nil
         }

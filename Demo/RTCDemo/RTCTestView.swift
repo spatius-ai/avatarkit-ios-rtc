@@ -1,4 +1,5 @@
 import SwiftUI
+import Darwin
 import Combine
 import AVFoundation
 import AvatarKit
@@ -59,7 +60,7 @@ struct RTCTestView: View {
         .sheet(isPresented: $showConfig) {
             ConfigSheet(vm: vm)
         }
-        .onAppear { vm.initializeSDK() }
+        .onAppear { vm.initializeSDK(); if ProcessInfo.processInfo.arguments.contains("--probe-mode-memory") { vm.probeModeMemory() }; if ProcessInfo.processInfo.arguments.contains("--probe-mode-teardown") { vm.probeModeTeardown() } }
         .onDisappear {
             // Detached so the cleanup doesn't get cancelled when the view
             // (and its @StateObject) is torn down by NavigationStack.
@@ -176,6 +177,12 @@ struct RTCTestView: View {
                 .buttonStyle(.bordered)
             }
 
+            Button("Switch to Direct & Play Sample") {
+                Task { await vm.switchToDirectAndPlay() }
+            }
+            .buttonStyle(.bordered)
+            .disabled(vm.avatar == nil || vm.isConnecting || vm.usingExternalEngine)
+
             // Capture when each frame actually reached the screen, then hand the
             // series off as a CSV. The playback clock aims for one frame every
             // 40ms; whether it lands is only answerable on a device against a
@@ -279,7 +286,99 @@ final class RTCTestViewModel: ObservableObject {
     private var externalEngine: AgoraRtcEngineKit?
     /// True while the current session was established via `attach(to:)` (route B),
     /// so `disconnect()` routes to the host-owned teardown.
-    private var usingExternalEngine = false
+    @Published private(set) var usingExternalEngine = false
+
+    private static func memoryMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1048576 : -1
+    }
+
+    private static func saveMemoryProbe(_ report: [String: Any]) {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mode-memory-probe.json")
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: url) }
+    }
+
+    func probeModeMemory() {
+        loadAvatar()
+        Task {
+            for _ in 0..<200 {
+                if avatarView != nil { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            var rounds: [[String: Any]] = []
+            for index in 1...10 {
+                await connect()
+                let rtcConnected = isConnected
+                weak var oldPlayer = player
+                weak var oldProvider = provider
+                weak var oldEngine = provider?.getNativeClient() as AnyObject?
+                await switchToDirectAndPlay()
+                let directConnected = avatarView?.controller.getConnectionId() != nil
+                // Exercise active Direct playback on the next round as well as full playback.
+                try? await Task.sleep(nanoseconds: index.isMultiple(of: 3) ? 12_000_000_000 : 2_000_000_000)
+                let row: [String: Any] = ["round": index, "rtc_connected": rtcConnected,
+                    "direct_connected": directConnected, "error": lastError,
+                    "player_released": oldPlayer == nil, "provider_released": oldProvider == nil,
+                    "engine_released": oldEngine == nil, "footprint_mb": Self.memoryMB()]
+                rounds.append(row)
+                Self.saveMemoryProbe(["complete": false, "rounds": rounds])
+                if !rtcConnected || !directConnected || !lastError.isEmpty { break }
+            }
+            await disconnectAny()
+            weak var retiredView = avatarView
+            weak var retiredController = avatarView?.controller
+            avatarView = nil
+            avatar = nil
+            NotificationCenter.default.post(name: Notification.Name("ModeMemoryProbeFinished"), object: nil)
+            Task { @MainActor [weak self, weak retiredView, weak retiredController, rounds] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                Self.saveMemoryProbe(["complete": true, "rounds": rounds,
+                    "view_released": retiredView == nil, "controller_released": retiredController == nil,
+                    "view_model_released": self == nil, "after_close_footprint_mb": Self.memoryMB()])
+            }
+        }
+    }
+
+    func probeModeTeardown() {
+        loadAvatar()
+        Task {
+            for _ in 0..<200 {
+                if avatarView != nil { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            await connect()
+            let wasConnected = isConnected
+            var gaps: [Double] = []
+            let heartbeat = Task { @MainActor in
+                var previous = ProcessInfo.processInfo.systemUptime
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                    let now = ProcessInfo.processInfo.systemUptime
+                    gaps.append((now - previous) * 1000)
+                    previous = now
+                }
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let began = ProcessInfo.processInfo.systemUptime
+            await switchToDirectAndPlay()
+            let elapsed = (ProcessInfo.processInfo.systemUptime - began) * 1000
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            heartbeat.cancel()
+            let result: [String: Any] = ["connected_before_switch": wasConnected,
+                "max_main_gap_ms": gaps.max() ?? 0, "switch_and_direct_start_ms": elapsed,
+                "samples": gaps.count, "error": lastError, "direct_connected": avatarView?.controller.getConnectionId() != nil]
+            if let data = try? JSONSerialization.data(withJSONObject: result, options: .prettyPrinted) {
+                let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mode-teardown-probe.json")
+                try? data.write(to: url)
+            }
+        }
+    }
 
     func initializeSDK() {
         let trimmedApp = appID.trimmingCharacters(in: .whitespaces)
@@ -355,6 +454,53 @@ final class RTCTestViewModel: ObservableObject {
         }
     }
 
+    func switchToDirectAndPlay() async {
+        guard let avatarView, !isConnecting, !usingExternalEngine else { return }
+        guard let url = Bundle.main.url(forResource: "test-audio", withExtension: "pcm"),
+              let pcm = try? Data(contentsOf: url), !pcm.isEmpty else {
+            lastError = "Bundled sample audio is missing"
+            return
+        }
+        isConnecting = true
+        defer { isConnecting = false }
+        lastError = ""
+        connectionRequestGeneration += 1
+        let request = connectionRequestGeneration
+        do {
+            let token = try await DemoCredentials.fetchSessionToken()
+            guard request == connectionRequestGeneration else { return }
+            AvatarSDK.sessionToken = token
+            try await avatarView.controller.setDrivingServiceMode(.direct)
+            guard request == connectionRequestGeneration else { return }
+            player = nil
+            provider = nil
+            isConnected = false
+            isMicPublished = false
+            updateConnectionState(.disconnected)
+            let previousCallback = avatarView.controller.onConnectionState
+            var connectionFailure: Error?
+            avatarView.controller.onConnectionState = { state in
+                previousCallback?(state)
+                if case .failed(let error) = state { connectionFailure = error }
+            }
+            defer { avatarView.controller.onConnectionState = previousCallback }
+            avatarView.controller.start()
+            for _ in 0..<100 {
+                guard request == connectionRequestGeneration else { return }
+                if let connectionFailure { throw connectionFailure }
+                if avatarView.controller.getConnectionId() != nil { break }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard avatarView.controller.getConnectionId() != nil else {
+                lastError = "Direct connection timed out"
+                return
+            }
+            avatarView.controller.send(pcm, end: true)
+        } catch {
+            lastError = "Mode switch failed: \(error.localizedDescription)"
+        }
+    }
+
     func connect() async {
         guard let avatarView, !isConnecting else { return }
         guard !isConnected else { return }
@@ -399,6 +545,7 @@ final class RTCTestViewModel: ObservableObject {
 
         do {
             print("[RTCTest] connecting channel=\(trimmedChannel) uid=\(parsedUID)")
+            try await avatarView.controller.setDrivingServiceMode(.rtc)
             let provider = AgoraProvider()
             let player = AvatarPlayer(
                 provider: provider,
@@ -485,6 +632,7 @@ final class RTCTestViewModel: ObservableObject {
             let engine = AgoraRtcEngineKit.sharedEngine(with: cfg, delegate: nil)
             self.externalEngine = engine
 
+            try await avatarView.controller.setDrivingServiceMode(.rtc)
             let provider = AgoraProvider()
             let player = AvatarPlayer(
                 provider: provider,
@@ -532,6 +680,7 @@ final class RTCTestViewModel: ObservableObject {
     /// Routes teardown to the flavour that matches the live session so the
     /// Disconnect button and view teardown work for both connect paths.
     func disconnectAny() async {
+        if avatarView?.controller.drivingServiceMode == .direct { avatarView?.controller.close() }
         if usingExternalEngine {
             await disconnectExternalEngine()
         } else {
@@ -742,7 +891,7 @@ private struct RTCAvatarViewWrapper: UIViewRepresentable {
     let onCreated: (AvatarView) -> Void
 
     func makeUIView(context: Context) -> AvatarView {
-        let view = AvatarView(avatar: avatar)
+        let view = AvatarView(avatar: avatar, drivingServiceMode: .rtc)
         view.isOpaque = false
         onCreated(view)
         return view
