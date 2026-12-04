@@ -168,6 +168,17 @@ same order. The catalog is changed for all three repos at once, never here alone
 ¹ web `AvatarPlayer` has no `publishExternalPCM()`.
 <!-- mock-catalog:end -->
 
+### 本分支追加用例
+
+共享目录保持跨端一致；以下两项随本分支一起核对源码 ID、顺序和分组。
+
+<!-- mock-extension:begin -->
+| id | group | 验证内容 |
+|---|---|---|
+| `mock.mode.coexist` | Mock: Driving Mode | 三种模式视图共存及状态隔离 |
+| `mock.mode.switch-and-reconnect` | Mock: Driving Mode | RTC 切出再切回及迟到回调隔离 |
+<!-- mock-extension:end -->
+
 ## 3. LIVE suite (optional, not a release gate)
 
 `Demo/RTCDemo/Integration/TestCases.swift`, picker "Live (Agora)". Talks to a

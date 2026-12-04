@@ -78,6 +78,11 @@ else:
         if cells[col[PLATFORM_COLUMN]] == "✅":
             catalog.append((cells[col["id"]].strip("`"), cells[col["group"]]))
 
+    extension = re.search(r"<!-- mock-extension:begin -->(.*?)<!-- mock-extension:end -->",
+                          open(TEST_CASES, encoding="utf-8").read(), re.S)
+    if extension:
+        catalog.extend(re.findall(r"^\|\s*`(mock\.[^`]+)`\s*\|\s*([^|]+?)\s*\|", extension.group(1), re.M))
+
     source = open(MOCK_SOURCE, encoding="utf-8").read()
     # Each `static let <name>: [TestCase] = [ … ]` array, in file order, then
     # `static let all` gives the order the runner uses.
