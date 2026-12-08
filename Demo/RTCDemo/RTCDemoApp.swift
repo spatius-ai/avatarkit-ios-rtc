@@ -10,7 +10,11 @@ struct RTCDemoApp: App {
     var body: some Scene {
         WindowGroup {
             NavigationStack {
-                LauncherView()
+                if ProcessInfo.processInfo.arguments.contains("--trtc-test") {
+                    TRTCPrismView()
+                } else {
+                    LauncherView()
+                }
             }
         }
     }
@@ -19,6 +23,11 @@ struct RTCDemoApp: App {
 struct LauncherView: View {
     var body: some View {
         List {
+            NavigationLink {
+                TRTCPrismView()
+            } label: {
+                Label("Prism Test (TRTC)", systemImage: "waveform")
+            }
             NavigationLink {
                 RTCTestView()
             } label: {
