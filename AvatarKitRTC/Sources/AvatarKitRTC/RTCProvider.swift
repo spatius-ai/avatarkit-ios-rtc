@@ -106,8 +106,8 @@ public enum RTCProviderEvent: Sendable {
     case connectionStateChanged(RTCConnectionState)
 }
 
-/// Abstract interface every RTC provider must implement. iOS currently
-/// ships `AgoraProvider`. Applications normally interact with `AvatarPlayer`
+/// Abstract interface every RTC provider must implement. iOS ships
+/// `AgoraProvider` and the optional `TRTCProvider`. Applications normally interact with `AvatarPlayer`
 /// rather than this protocol directly.
 @MainActor public protocol RTCProvider: AnyObject {
     /// Provider name, used for logs and telemetry.

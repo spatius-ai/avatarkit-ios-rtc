@@ -43,7 +43,7 @@ echo "Simulator:    $sim_desc ($sim_id)"
 echo "Derived data: $derived"
 
 echo "==> build-for-testing"
-if ! xcodebuild build-for-testing -scheme AvatarKitRTC -destination "$destination" \
+if ! xcodebuild build-for-testing -scheme AvatarKitRTC-Package -destination "$destination" \
         -derivedDataPath "$derived" >"$log" 2>&1; then
     grep -E "error:" "$log" | head -20 || true
     echo "FAIL unit-tests: build-for-testing failed (log: $log)"
@@ -57,7 +57,7 @@ find "$derived/Build/Products/Debug-iphonesimulator" -maxdepth 3 -name '*.framew
 
 echo "==> test-without-building"
 status=0
-xcodebuild test-without-building -scheme AvatarKitRTC -destination "$destination" \
+xcodebuild test-without-building -scheme AvatarKitRTC-Package -destination "$destination" \
     -derivedDataPath "$derived" >"$log" 2>&1 || status=$?
 
 # XCTest occasionally gives up launching the runner on a busy machine before
@@ -66,7 +66,7 @@ xcodebuild test-without-building -scheme AvatarKitRTC -destination "$destination
 if [[ $status -ne 0 ]] && grep -q "Timed out while preparing execution worker" "$log"; then
     echo "==> test runner failed to start (simulator timeout); retrying once"
     status=0
-    xcodebuild test-without-building -scheme AvatarKitRTC -destination "$destination" \
+    xcodebuild test-without-building -scheme AvatarKitRTC-Package -destination "$destination" \
         -derivedDataPath "$derived" >"$log" 2>&1 || status=$?
 fi
 

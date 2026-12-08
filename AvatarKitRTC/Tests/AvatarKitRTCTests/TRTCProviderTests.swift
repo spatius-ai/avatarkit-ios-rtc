@@ -1,0 +1,72 @@
+import XCTest
+import AvatarKitRTC
+@testable import AvatarKitTRTC
+import TXLiteAVSDK_TRTC
+
+@MainActor final class TRTCProviderTests: XCTestCase {
+    private func config(_ room: TRTCConnectionConfig.RoomID) -> TRTCConnectionConfig {
+        TRTCConnectionConfig(sdkAppId: 1, roomId: room, userId: "viewer", userSig: "test", publisherId: "avatar")
+    }
+
+    func testRoomIDsPreserveTheirNamespace() throws {
+        let string = try config(.string("123")).parameters()
+        XCTAssertEqual(string.strRoomId, "123")
+        XCTAssertEqual(string.roomId, 0)
+        let numeric = try config(.numeric(123)).parameters()
+        XCTAssertEqual(numeric.roomId, 123)
+        XCTAssertThrowsError(try config(.string("")).parameters())
+        XCTAssertThrowsError(try config(.numeric(0)).parameters())
+    }
+
+    func testSubscriptionOwnsPlayerCallbackBridgeUntilUnsubscribe() async {
+        let provider = TRTCProvider()
+        weak var bridge: Frames?
+        do {
+            let callbacks = Frames()
+            bridge = callbacks
+            await provider.subscribeAnimationTrack(callbacks)
+        }
+        XCTAssertNotNil(bridge)
+        await provider.unsubscribeAnimationTrack()
+        XCTAssertNil(bridge)
+    }
+
+    func testOnlyCompletePublisherPacketsReachThePlayer() async {
+        let provider = TRTCProvider()
+        let callbacks = Frames()
+        await provider.subscribeAnimationTrack(callbacks)
+        let delegate = TRTCRoom(provider: provider, publisherId: "avatar")
+        defer {
+            delegate.cloud.removeDelegate(delegate)
+            TRTCCloud.sharedInstance().destroySubCloud(delegate.cloud)
+        }
+        // Escaped sequence 1, then protobuf bytes 00 00 03. The native SDK
+        // already stripped the NAL wrapper, so 03 must survive unchanged.
+        let body: [UInt8] = [1, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 3]
+        let packet = Data([2, UInt8(body.count), 0, 0, 0] + body)
+        delegate.onRecvSEIMsg("other", message: packet)
+        delegate.onRecvSEIMsg("avatar", message: Data(packet.dropLast()))
+        delegate.onRecvSEIMsg("avatar", message: Data([0x80]) + packet.dropFirst())
+        XCTAssertTrue(callbacks.payloads.isEmpty)
+        delegate.onRecvSEIMsg("avatar", message: packet)
+        XCTAssertEqual(callbacks.payloads, [Data([0, 0, 3])])
+        XCTAssertEqual(callbacks.sequences, [1])
+
+        await provider.unsubscribeAnimationTrack()
+        delegate.onRecvSEIMsg("avatar", message: packet)
+        XCTAssertEqual(callbacks.payloads.count, 1)
+    }
+}
+
+@MainActor private final class Frames: AnimationTrackCallbacks {
+    var payloads: [Data] = []
+    var sequences: [Int?] = []
+    func onAnimationData(_ protobufData: Data, metadata: AnimationFrameMetadata) {
+        payloads.append(protobufData)
+        sequences.append(metadata.frameSeq)
+    }
+    func onTransition(_ protobufData: Data, transitionFrameCount: Int) {}
+    func onTransitionEnd(_ protobufData: Data, transitionFrameCount: Int) {}
+    func onIdleStart() {}
+    func onStreamStats(_ stats: RTCStreamStats) {}
+}
