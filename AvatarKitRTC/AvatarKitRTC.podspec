@@ -21,7 +21,15 @@ Pod::Spec.new do |spec|
   # Swift facade: public API + Agora provider + SEI parsing.
   # Paths are relative to the repo root (what `:git` checks out), so they
   # include the `AvatarKitRTC/` package subdirectory prefix.
-  spec.source_files = "AvatarKitRTC/Sources/AvatarKitRTC/**/*.swift"
+  spec.default_subspecs = "Core"
+  spec.subspec "Core" do |core|
+    core.source_files = "AvatarKitRTC/Sources/AvatarKitRTC/**/*.swift"
+  end
+  spec.subspec "TRTC" do |trtc|
+    trtc.dependency "AvatarKitRTC/Core"
+    trtc.dependency "TXLiteAVSDK_TRTC", "13.6.21648"
+    trtc.source_files = "AvatarKitRTC/Sources/AvatarKitTRTC/**/*.swift"
+  end
 
   # The host SDK ships an arm64-only simulator slice. A pod dependency's xcconfig
   # does not propagate to the dependent pod's target, so the exclusion declared in

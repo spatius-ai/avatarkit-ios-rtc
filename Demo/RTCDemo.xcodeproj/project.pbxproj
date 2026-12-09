@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		A1000001 /* AvatarKitRTC in Frameworks */ = {isa = PBXBuildFile; productRef = A1000010 /* AvatarKitRTC */; };
 		A1000002 /* AvatarKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1000011 /* AvatarKit */; };
+		A1000003 /* AvatarKitTRTC in Frameworks */ = {isa = PBXBuildFile; productRef = A1000013 /* AvatarKitTRTC */; };
+		A1000004 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1000014 /* LiveKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -42,6 +44,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1000002 /* AvatarKit in Frameworks */,
+				A1000003 /* AvatarKitTRTC in Frameworks */,
+				A1000004 /* LiveKit in Frameworks */,
 				A1000001 /* AvatarKitRTC in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -85,6 +89,8 @@
 			);
 			name = RTCDemo;
 			packageProductDependencies = (
+				A1000013 /* AvatarKitTRTC */,
+				A1000014 /* LiveKit */,
 				A1000010 /* AvatarKitRTC */,
 				A1000011 /* AvatarKit */,
 			);
@@ -117,6 +123,7 @@
 			mainGroup = A1000070;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				A10000E1 /* LiveKit */,
 				A10000E0 /* XCLocalSwiftPackageReference ".." */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -309,6 +316,14 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+        A10000E1 /* LiveKit */ = {
+            isa = XCRemoteSwiftPackageReference;
+            repositoryURL = "https://github.com/livekit/client-sdk-swift.git";
+            requirement = { kind = exactVersion; version = 2.21.0; };
+        };
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCLocalSwiftPackageReference section */
 		A10000E0 /* XCLocalSwiftPackageReference ".." */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -325,6 +340,8 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = AvatarKit;
 		};
+		A1000013 /* AvatarKitTRTC */ = { isa = XCSwiftPackageProductDependency;  productName = AvatarKitTRTC; };
+		A1000014 /* LiveKit */ = { isa = XCSwiftPackageProductDependency; package = A10000E1; productName = LiveKit; };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A10000C0 /* Project object */;
