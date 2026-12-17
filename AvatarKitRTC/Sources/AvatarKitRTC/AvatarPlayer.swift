@@ -36,7 +36,7 @@ public enum AvatarPlayerEvent: Sendable {
 ///
 /// 1:1 port of `@spatius/avatarkit-rtc`'s `AvatarPlayer.ts`. Drives the
 /// AvatarView via single-frame APIs while delegating transport to an
-/// `RTCProvider` implementation. iOS currently ships AgoraProvider only.
+/// `RTCProvider` implementation. iOS ships AgoraProvider and the optional AvatarKitTRTC product.
 ///
 /// Lifecycle:
 /// ```

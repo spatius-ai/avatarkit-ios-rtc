@@ -28,6 +28,8 @@ pass. Unchanged architecture sections retain their prior verification history.
 | [`telemetry-fields.md`](telemetry-fields.md) | Telemetry events and fields emitted by this repo |
 | [`test-cases.md`](test-cases.md) | Unit tests, MOCK suite + shared catalog, LIVE suite |
 
+| [`trtc.md`](trtc.md) | TRTC dependency selection, connection and lifecycle |
+
 ## `decisions/` — architecture decision records
 
 Why the code is the way it is: the alternatives that were considered and

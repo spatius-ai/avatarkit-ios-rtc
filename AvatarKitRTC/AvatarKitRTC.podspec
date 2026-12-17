@@ -1,6 +1,6 @@
 Pod::Spec.new do |spec|
   spec.name         = "AvatarKitRTC"
-  spec.version      = "1.2.1"
+  spec.version      = "1.2.2-alpha.1"
   spec.summary      = "RTC adapter for AvatarKit"
   spec.description  = <<-DESC
                       AvatarKitRTC bridges audio/animation tracks from RTC providers
@@ -21,7 +21,15 @@ Pod::Spec.new do |spec|
   # Swift facade: public API + Agora provider + SEI parsing.
   # Paths are relative to the repo root (what `:git` checks out), so they
   # include the `AvatarKitRTC/` package subdirectory prefix.
-  spec.source_files = "AvatarKitRTC/Sources/AvatarKitRTC/**/*.swift"
+  spec.default_subspecs = "Core"
+  spec.subspec "Core" do |core|
+    core.source_files = "AvatarKitRTC/Sources/AvatarKitRTC/**/*.swift"
+  end
+  spec.subspec "TRTC" do |trtc|
+    trtc.dependency "AvatarKitRTC/Core"
+    trtc.dependency "TXLiteAVSDK_TRTC", "13.6.21648"
+    trtc.source_files = "AvatarKitRTC/Sources/AvatarKitTRTC/**/*.swift"
+  end
 
   # The host SDK ships an arm64-only simulator slice. A pod dependency's xcconfig
   # does not propagate to the dependent pod's target, so the exclusion declared in
@@ -44,7 +52,7 @@ Pod::Spec.new do |spec|
   # AvatarKitAgoraBridge is a separate pod (not a subspec) so it compiles as its
   # own Clang module — the Swift sources do `import AvatarKitAgoraBridge`, which
   # only resolves against a standalone module, matching the SPM target layout.
-  spec.dependency "AvatarKitAgoraBridge", "1.2.1"
+  spec.dependency "AvatarKitAgoraBridge", "1.2.2-alpha.1"
   # The host SDK is published to CocoaPods as SpatiusAvatarKit — `AvatarKit` was
   # already taken by someone else, and depending on that name pulls an unrelated
   # package. Its module_name is still AvatarKit, so imports are unaffected.

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2-alpha.1] - 2026-12-09
+
+### Added
+
+- Optional Tencent TRTC provider for avatar animation and audio, using an independent room with publisher filtering, reconnection and microphone failure recovery. Existing Agora integration remains available.
+- String and numeric room IDs are supported as distinct namespaces, with optional private map keys.
+
 ## [Unreleased]
 
 ### Changed

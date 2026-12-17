@@ -143,6 +143,10 @@ target, agora, min_ios, base, podspec_agora = sys.argv[1:6]
 # A regex that no longer matches is a FAIL ("unreadable"), never a silent
 # pass — update this table together with whatever moved the line.
 VERSION_LOCATIONS = [
+    ("trtc", "Package.swift", "TRTC SwiftPM exact",
+     r'TRTC_SwiftPM\.git",\s*exact:\s*"([^\"]+)"'),
+    ("trtc", "AvatarKitRTC/AvatarKitRTC.podspec", "TRTC subspec dependency",
+     r'^\s*trtc\.dependency\s+"TXLiteAVSDK_TRTC",\s*"([^\"]+)"'),
     ("rtc", "AvatarKitRTC/AvatarKitRTC.podspec", "spec.version",
      r'^\s*spec\.version\s*=\s*"([^"]+)"'),
     ("rtc", "AvatarKitRTC/AvatarKitAgoraBridge.podspec", "spec.version",

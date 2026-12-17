@@ -344,3 +344,7 @@ collected. The view adapter calls the optional core `addSpeakingRound` API (cach
 reflection on Android, Objective-C selector on iOS), preserving compatibility with
 older main SDK implementations that continue to use interpolation. This release pins
 AvatarKit 1.3.10 on both SPM and CocoaPods; hosts must align their main SDK version.
+
+## Tencent TRTC
+
+[TRTC product selection, integration and lifecycle](trtc.md).

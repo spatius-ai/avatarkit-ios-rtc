@@ -1,6 +1,6 @@
 # AvatarKitRTC iOS SDK
 
-RTC adapter for [AvatarKit](https://github.com/spatius-ai/avatarkit-ios-release) on iOS — brings an agent's animation stream from an RTC session into AvatarKit's rendering pipeline. Currently supports Agora.
+RTC adapter for [AvatarKit](https://github.com/spatius-ai/avatarkit-ios-release) on iOS — brings an agent's animation stream from an RTC session into AvatarKit's rendering pipeline. Supports Agora and [Tencent TRTC](docs/architecture/trtc.md).
 
 ## Installation
 
@@ -8,7 +8,7 @@ Swift Package Manager:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/spatius-ai/avatarkit-ios-rtc.git", from: "1.2.1")
+    .package(url: "https://github.com/spatius-ai/avatarkit-ios-rtc.git", from: "1.2.2-alpha.1")
 ]
 ```
 

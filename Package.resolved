@@ -1,5 +1,5 @@
 {
-  "originHash" : "77c2b10b6f6f89aa03ae225327c8437ff6cc4b3da1e18ae11fdb76cd1dbdcbb6",
+  "originHash" : "b3d2c875689ad47fc57c03aa0f4bf2f4403f01adc8866ee58b70b3c6f9cf862f",
   "pins" : [
     {
       "identity" : "agorainfra_ios",
@@ -35,6 +35,15 @@
       "state" : {
         "revision" : "102a647b573f60f73afdce5613a51d71349fe507",
         "version" : "1.30.0"
+      }
+    },
+    {
+      "identity" : "trtc_swiftpm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Tencent-RTC/TRTC_SwiftPM.git",
+      "state" : {
+        "revision" : "4b0c01a02dd0f0e4550212c48c125c40d671b064",
+        "version" : "13.6.21648"
       }
     }
   ],

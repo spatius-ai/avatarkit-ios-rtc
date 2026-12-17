@@ -19,7 +19,7 @@ import Compression
 ///
 /// For normal animation frames the decompressed payload is
 /// `[4B frameSeq][protobuf bytes]`. Transition frames have no frameSeq prefix.
-@MainActor final class SEIPacketParser {
+@_spi(TRTC) @MainActor public final class SEIPacketParser {
     private struct Flag {
         static let idle: UInt8 = 0x01
         static let start: UInt8 = 0x02
@@ -59,15 +59,15 @@ import Compression
 
     private let logger = RTCLogger("SEIPacketParser")
 
-    init() {}
+    public init() {}
 
-    func attach(_ callbacks: AnimationTrackCallbacks) {
+    public func attach(_ callbacks: AnimationTrackCallbacks) {
         self.callbacks = callbacks
         lastStatsTime = Date().timeIntervalSince1970
         startStatsTimer()
     }
 
-    func detach() {
+    public func detach() {
         statsTask?.cancel()
         statsTask = nil
         callbacks = nil
@@ -84,7 +84,7 @@ import Compression
     ///   encoded-frame info. Advances with the send order, so it is what tells a
     ///   genuinely-final idle packet from one that merely arrived late. Zero
     ///   when unavailable, which disables that check rather than misapplying it.
-    func handleSEIPayload(_ payload: Data, captureTimeMs: Int64 = 0) {
+    public func handleSEIPayload(_ payload: Data, captureTimeMs: Int64 = 0) {
         guard let callbacks else { return }
         totalFrameCount += 1
         intervalFrameCount += 1

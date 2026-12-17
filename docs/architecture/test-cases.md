@@ -10,6 +10,8 @@ counts were the main source of drift. The catalog in §2 is the list, and
 
 ## 1. Unit tests
 
+`AvatarKitRTC/Tests/AvatarKitRTCTests/TRTCProviderTests.swift` covers room namespaces, callback retention, SEI decoding and microphone failure/retry state.
+
 Microphone publication fault injection covers capture failure, publication failure,
 rollback failure and successful retry. The internal transaction is called by the
 real Agora provider; its tests inject native return codes without opening a microphone.

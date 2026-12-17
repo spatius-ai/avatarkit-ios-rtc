@@ -13,7 +13,7 @@ same MOCK case catalog ([`test-cases.md`](test-cases.md) §2).
 |---|---|
 | Repository | `avatarkit-ios-rtc` (`spatius-ai/avatarkit-ios-rtc`) |
 | Pods | **`AvatarKitAgoraBridge`** + **`AvatarKitRTC`** — both are published, in that order (§6) |
-| SPM product | `AvatarKitRTC` (the bridge is not exposed as a product, `Package.swift:8-13`) |
+| SPM products | `AvatarKitRTC` and optional `AvatarKitTRTC`; the bridge remains an internal target |
 | Distribution channels | **Three**: CocoaPods via our spec repo [`spatius-ai/avatarkit-specs`](https://github.com/spatius-ai/avatarkit-specs) (shared with `SpatiusAvatarKit`; CocoaPods trunk is read-only from 2026-12-02), SPM (via the git tag), offline xcframework zip (§6.2) |
 | CI | **None.** The repo has no `.github/`; every gate is run manually and locally |
 | Platform | iOS 16.0, Swift 6.0, arm64 (device and Apple Silicon simulator) |
@@ -211,6 +211,7 @@ scripts/check-release.sh pre
 Checks, each printed as `PASS|FAIL <check>: <value>`:
 
 - every version location (§2);
+- optional TRTC dependency agrees between SPM and CocoaPods; validate the `AvatarKitRTC/TRTC` subspec from a staging directory with the same root layout as the source tag (podspecs at the root, `AvatarKitRTC/Sources` and LICENSE retained);
 - both podspecs parse (`pod ipc spec`) with the expected version, source tag,
   platform and exact dependency set;
 - `xcodebuild build -scheme AvatarKitRTC` succeeds for an iOS simulator;
