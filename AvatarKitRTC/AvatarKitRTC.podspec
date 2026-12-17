@@ -1,10 +1,10 @@
 Pod::Spec.new do |spec|
   spec.name         = "AvatarKitRTC"
-  spec.version      = "1.2.2-alpha.1"
+  spec.version      = "1.2.2-beta.1"
   spec.summary      = "RTC adapter for AvatarKit"
   spec.description  = <<-DESC
                       AvatarKitRTC bridges audio/animation tracks from RTC providers
-                      (Agora, ...) into the AvatarKit rendering pipeline. It extracts
+                      (Agora and Tencent TRTC) into the AvatarKit rendering pipeline. It extracts
                       H.264 SEI side-channel data off Agora's encoded-frame observer and
                       feeds animation packets into the AvatarKit player.
                       DESC
@@ -52,11 +52,11 @@ Pod::Spec.new do |spec|
   # AvatarKitAgoraBridge is a separate pod (not a subspec) so it compiles as its
   # own Clang module — the Swift sources do `import AvatarKitAgoraBridge`, which
   # only resolves against a standalone module, matching the SPM target layout.
-  spec.dependency "AvatarKitAgoraBridge", "1.2.2-alpha.1"
+  spec.dependency "AvatarKitAgoraBridge", "1.2.2-beta.1"
   # The host SDK is published to CocoaPods as SpatiusAvatarKit — `AvatarKit` was
   # already taken by someone else, and depending on that name pulls an unrelated
   # package. Its module_name is still AvatarKit, so imports are unaffected.
-  spec.dependency "SpatiusAvatarKit", ">= 1.3.10", "< 2.0.0"
+  spec.dependency "SpatiusAvatarKit", ">= 1.3.12-beta.1", "< 2.0.0"
   spec.dependency "SwiftProtobuf", "1.30.0"
   # Exact pin on purpose — see the comment on the Agora dependency in Package.swift
   # (4.5.3 builds but delivers no encoded frames on a device).

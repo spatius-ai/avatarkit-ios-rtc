@@ -8,15 +8,17 @@ Swift Package Manager:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/spatius-ai/avatarkit-ios-rtc.git", from: "1.2.2-alpha.1")
+    .package(url: "https://github.com/spatius-ai/avatarkit-ios-rtc.git", from: "1.2.2-beta.1")
 ]
 ```
+
+For Tencent TRTC, add the `AvatarKitTRTC` product in Swift Package Manager or use `pod 'AvatarKitRTC/TRTC', '1.2.2-beta.1'` with CocoaPods. Both use Tencent TRTC 13.6.21648.
 
 ## Requirements
 
 - iOS 16.0+
 - arm64
-- `AvatarKit` 1.3.10 or later within 1.x (`>= 1.3.10`, `< 2.0.0`)
+- `AvatarKit` 1.3.12-beta.1 or later within 1.x (`>= 1.3.12-beta.1`, `< 2.0.0`)
 - `AgoraRtcEngine_iOS` 4.5.2 exactly — other versions are not supported: 4.6.x changed the
   encoded-frame callback, and 4.5.3 builds but delivers no avatar frames at runtime
 

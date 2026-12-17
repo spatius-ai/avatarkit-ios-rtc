@@ -4,7 +4,7 @@ Layer: **current state** — describes the SDK as it is at HEAD. Present tense.
 Rewritten in place whenever the code changes; re-verified against source on every
 release ([`release-process.md`](release-process.md) §5).
 
-Pods `AvatarKitRTC` + `AvatarKitAgoraBridge`, v1.1.0. Swift 6.
+Pods `AvatarKitRTC` + `AvatarKitAgoraBridge`, v1.2.2-beta.1. Swift 6.
 
 **This is the RTC glue layer** for the main SDK `AvatarKit`. It pulls animation
 data out of an RTC video stream and drives the main SDK's `AvatarView`.
@@ -152,14 +152,14 @@ frames carry a `[4B frameSeq]` prefix while transition frames do not (`:177-186`
 
 | Distribution | Main SDK dependency | Version |
 |--------------|--------------------|---------|
-| `Package.swift:17` | `avatarkit-ios-release` → `AvatarKit` | **`from: "1.3.10"`** |
-| `AvatarKitRTC.podspec:51` | pod **`SpatiusAvatarKit`** | **`">= 1.3.10", "< 2.0.0"`** |
+| `Package.swift:17` | `avatarkit-ios-release` → `AvatarKit` | **`from: "1.3.12-beta.1"`** |
+| `AvatarKitRTC.podspec:51` | pod **`SpatiusAvatarKit`** | **`">= 1.3.12-beta.1", "< 2.0.0"`** |
 
 > The pod is named `SpatiusAvatarKit` because `AvatarKit` was taken on trunk
 > (`podspec:48-50`); its `module_name` is still `AvatarKit`, so `import` is
 > unchanged.
 
-> Both SPM and CocoaPods accept AvatarKit `>= 1.3.10` and `< 2.0.0`.
+> Both SPM and CocoaPods accept AvatarKit `>= 1.3.12-beta.1` and `< 2.0.0`.
 > Compatible main SDK updates do not require an RTC release.
 
 Third-party deps are pinned too: SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2. The Agora pin is
@@ -172,14 +172,10 @@ signature (`Package.swift:19-24`).
 `renderFromProtobufSync`, `renderFrameSync`, `generateTransitionToFrameSync`,
 `generateTransitionToIdle`.
 
-**Mode is enforced with `preconditionFailure`** (`:132-144`) — the host must have
-initialized with `drivingServiceMode: .rtc`, and a release build traps too. The
-reasoning (`:114-131`): a wrong mode tags the whole session's telemetry with the
-wrong `dsm`, and it cannot be corrected after the fact. This is stricter than
-Android, which throws a catchable exception.
+**Mode is checked on the bound view.** The player initializer requires an RTC view. Connect and attach claim that view for the current driver generation. A mode switch retires the old owner. Disconnect signals idle at the end of speech, then finishes the visual transition before resuming the idle loop.
 
 **Telemetry identity is claimed at `AvatarPlayer` construction**
-(`AvatarPlayer.swift:154` → `TelemetryIdentity.claim()`), injecting
+(`AvatarPlayer.swift:166` → `TelemetryIdentity.claim()`), injecting
 `sdk_package = "spatius-ios-rtc"` and `sdk_version`.
 
 > That timing works **only because of an iOS-specific window**
@@ -309,7 +305,7 @@ Agora delegate callbacks are `nonisolated` and hop back via
 | | `AvatarKitRTC.podspec` | `AvatarKitAgoraBridge.podspec` |
 |---|---|---|
 | Sources | `Sources/AvatarKitRTC/**/*.swift` (`:24`) | `Sources/AvatarKitAgoraBridge/**/*.{h,mm}` (`:21`) |
-| Dependencies | AvatarKitAgoraBridge 1.2.1, SpatiusAvatarKit >= 1.3.10 and < 2.0.0, SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2 (`:47-55`) | AgoraRtcEngine_iOS 4.5.2 only (`:26`) |
+| Dependencies | AvatarKitAgoraBridge 1.2.2-beta.1, SpatiusAvatarKit >= 1.3.12-beta.1 and < 2.0.0, SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2 (`:47-55`) | AgoraRtcEngine_iOS 4.5.2 only (`:26`) |
 | Extra config | `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`, declared **twice** (`:37-42`) | `c++17` + `libc++` (`:27-30`) |
 
 **The split is required, not stylistic** (`RTC:41-43`, `Bridge:6-8`): the Swift
@@ -342,8 +338,8 @@ or late-frame dropping. It submits them once, sorted and deduplicated, before en
 transition generation, on bare idle, or on dispose. Generated transitions are never
 collected. The view adapter calls the optional core `addSpeakingRound` API (cached
 reflection on Android, Objective-C selector on iOS), preserving compatibility with
-older main SDK implementations that continue to use interpolation. This release pins
-AvatarKit 1.3.10 on both SPM and CocoaPods; hosts must align their main SDK version.
+older main SDK implementations that continue to use interpolation. This release requires
+AvatarKit 1.3.12-beta.1 or later within 1.x on both SPM and CocoaPods; hosts must align their main SDK version.
 
 ## Tencent TRTC
 

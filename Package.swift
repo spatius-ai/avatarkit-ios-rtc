@@ -14,7 +14,7 @@ let package = Package(
     ],
     dependencies: [
         // Accept compatible AvatarKit 1.x releases, matching the CocoaPods range.
-        .package(url: "https://github.com/spatius-ai/avatarkit-ios-release.git", from: "1.3.10"),
+        .package(url: "https://github.com/spatius-ai/avatarkit-ios-release.git", from: "1.3.12-beta.1"),
         .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.30.0"),
         .package(url: "https://github.com/Tencent-RTC/TRTC_SwiftPM.git", exact: "13.6.21648"),
         // Agora is pinned exactly, not to 4.5.x: with 4.5.3 the bridge compiles and the

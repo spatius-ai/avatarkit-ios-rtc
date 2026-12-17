@@ -1,7 +1,7 @@
 # Telemetry Fields — iOS RTC SDK
 
 Layer: **current state** — describes what `AvatarKitRTC` **actually emits at
-HEAD** (v1.1.0). Rewritten in place whenever an event or field changes;
+HEAD** (v1.2.2-beta.1). Rewritten in place whenever an event or field changes;
 re-verified against the telemetry call sites on every release
 ([`release-process.md`](release-process.md) §5).
 
@@ -59,14 +59,11 @@ synchronously), which is why it needs a ContentProvider.
 
 **Resource under an RTC integration**: `service.name = avatarkit`, `sdk.package = spatius-ios-rtc`,
 `sdk.version` = this library's version, `sdk.platform = ios`, `render_sdk_version` = host SDK version,
-plus `app_id` / `region` / `dsm`.
+plus `app_id` and `region`. RTC events and metrics carry `dsm = rtc` as an attribute.
 
-### Hard check on driving mode (unique among the three platforms)
+### Driving mode
 
-`assertRtcMode()` at `AvatarPlayer.swift:118-131` — if `drivingServiceMode != .rtc` it calls
-`preconditionFailure` outright, **trapping even in release builds**. Rationale (`:101-118`): the mode is the `dsm` on every
-record; get it wrong and the whole session's data cannot be classified, with no way to fix it afterwards. Android throws a catchable
-exception; web has no such check.
+AvatarPlayer checks the bound view’s driving mode during construction. The view must use RTC. A mode change retires that driver, and each player checks its view generation and owner.
 
 ### conversation_id
 

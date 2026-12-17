@@ -12,12 +12,7 @@ How this SDK works **right now**. Rewritten in place when the code changes.
 Aligning these files with code fact is a hard release gate
 ([`release-process.md`](release-process.md) §5).
 
-**Verification stamp (v1.2.1 release gate, 2026-11-25).** Re-verified the
-changed whole-round handoff and microphone rollback behavior against the source
-and tests. Updated the overview's dependency statement to match the exact
-AvatarKit 1.3.10 pins. `Telemetry.swift` has no change since v1.2.0; the telemetry
-version is now 1.2.1. Version consistency and mechanical documentation checks
-pass. Unchanged architecture sections retain their prior verification history.
+**Verification stamp (v1.2.2-beta.1, 2026-12-18).** Reviewed view ownership, disconnect timing, TRTC and telemetry. Both package managers require AvatarKit 1.3.12-beta.1 or later within 1.x for the per-view driving APIs.
 
 | File | Purpose |
 |------|---------|

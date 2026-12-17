@@ -1,5 +1,5 @@
 {
-  "originHash" : "b3d2c875689ad47fc57c03aa0f4bf2f4403f01adc8866ee58b70b3c6f9cf862f",
+  "originHash" : "3c6c8f38e4040fb9ea4761dc47427f594e2a59dcdedd6205ca047c472ec611d8",
   "pins" : [
     {
       "identity" : "agorainfra_ios",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/spatius-ai/avatarkit-ios-release.git",
       "state" : {
-        "revision" : "e7480c96460e386bf59b89ae118abc757fe1fd81",
-        "version" : "1.3.10"
+        "revision" : "427155a069b6797e0d2c21a98fd95be27815aa1b",
+        "version" : "1.3.12-beta.1"
       }
     },
     {

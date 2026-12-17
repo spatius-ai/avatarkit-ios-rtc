@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.2.2-alpha.1] - 2026-12-09
+## [1.2.2-beta.1] - 2026-12-18
 
 ### Added
 
@@ -8,11 +8,13 @@
 - Optional Tencent TRTC provider for avatar animation and audio, using an independent room with publisher filtering, reconnection and microphone failure recovery. Existing Agora integration remains available.
 - String and numeric room IDs are supported as distinct namespaces, with optional private map keys.
 
-## [Unreleased]
-
 ### Changed
 
-- Allow compatible AvatarKit main SDK updates (`>= 1.3.10`, `< 2.0.0`) on SPM and CocoaPods, so apps can upgrade the main SDK independently of the RTC adapter.
+- Release the previous RTC driver when the view changes driving mode. Signal idle when the turn ends while the visual transition finishes.
+
+### ⚡ Breaking Changes
+
+- Upgrade AvatarKit alongside this adapter (`>= 1.3.12-beta.1`, `< 2.0.0`) on SPM and CocoaPods for per-view driving mode support.
 
 ## [1.2.1] — 2026-11-25
 
@@ -27,7 +29,7 @@
 
 ### Changed
 
-- Update the exact AvatarKit dependency to 1.3.10 on SPM and CocoaPods. Apps with an explicit AvatarKit version must align it to 1.3.10. Agora stays at 4.5.2.
+- Update the exact AvatarKit dependency to 1.3.12-beta.1 on SPM and CocoaPods. Apps with an explicit AvatarKit version must align it to 1.3.12-beta.1. Agora stays at 4.5.2.
 
 - Ship the SDK license approved by legal under SPATIALWALK PTE. LTD., referencing the Spatius Terms of Service. Third-party components retain their own license terms.
 

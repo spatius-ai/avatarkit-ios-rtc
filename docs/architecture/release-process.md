@@ -71,7 +71,7 @@ library constant is internal); the script covers it too.
 The main SDK is published to CocoaPods as `SpatiusAvatarKit` (`AvatarKit` was
 taken); its module name is still `AvatarKit`.
 
-Both channels accept main SDK versions `>= 1.3.10` and `< 2.0.0`. Apps can
+Both channels accept main SDK versions `>= 1.3.12-beta.1` and `< 2.0.0`. Apps can
 upgrade compatible main SDK releases independently. Raise the minimum only when
 the RTC adapter starts requiring a newer API. Verify both the minimum and the
 selected current version when changing this range, and keep the release checks
