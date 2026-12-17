@@ -48,9 +48,10 @@ public struct TRTCConnectionConfig: RTCConnectionConfig {
 }
 
 private enum TRTCError: LocalizedError {
-    case invalidConfig, alreadyConnected, disconnected, timeout, joinFailed(Int)
+    case hostAudio, invalidConfig, alreadyConnected, disconnected, timeout, joinFailed(Int)
     var errorDescription: String? {
         switch self {
+        case .hostAudio: "Publish audio through the host TRTC client."
         case .invalidConfig: "TRTC requires valid room credentials and a distinct avatar publisher ID."
         case .alreadyConnected: "The TRTC provider already has a room."
         case .disconnected: "The TRTC room is disconnected."
@@ -62,6 +63,29 @@ private enum TRTCError: LocalizedError {
 
 @MainActor public final class TRTCProvider: BaseRTCProvider {
     public override var name: String { "trtc" }
+
+    private var hostPublisher: String?
+    private(set) var host: (cloud: TRTCCloud, listener: HostSEIListener)?
+
+    public convenience init(publisherId: String) {
+        self.init()
+        hostPublisher = publisherId
+    }
+
+    func attachHost(_ cloud: TRTCCloud, callbacks: AnimationTrackCallbacks) throws {
+        guard room == nil, host == nil else { throw TRTCError.alreadyConnected }
+        guard let id = hostPublisher, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TRTCError.invalidConfig
+        }
+        let listener = HostSEIListener(publisher: id) { [weak self] source, packet in
+            guard let self, self.host?.listener === source else { return }
+            self.receive(packet)
+        }
+        installCallbacks(callbacks)
+        host = (cloud, listener)
+        cloud.addDelegate(listener)
+        setConnectionState(.connected)
+    }
 
     private var room: TRTCRoom?
     private var parser = SEIPacketParser()
@@ -78,7 +102,7 @@ private enum TRTCError: LocalizedError {
     }
 
     public override func connect(_ config: RTCConnectionConfig) async throws {
-        guard room == nil else { throw TRTCError.alreadyConnected }
+        guard room == nil, host == nil else { throw TRTCError.alreadyConnected }
         guard let config = config as? TRTCConnectionConfig else { throw TRTCError.invalidConfig }
         let params = try config.parameters()
         try Task.checkCancellation()
@@ -138,6 +162,13 @@ private enum TRTCError: LocalizedError {
     }
 
     public override func disconnect() async {
+        if let host {
+            self.host = nil
+            host.cloud.removeDelegate(host.listener)
+            clearSubscription()
+            setConnectionState(.disconnected)
+            return
+        }
         guard let room else {
             clearSubscription()
             setConnectionState(.disconnected)
@@ -147,6 +178,10 @@ private enum TRTCError: LocalizedError {
     }
 
     public override func subscribeAnimationTrack(_ callbacks: AnimationTrackCallbacks) async {
+        installCallbacks(callbacks)
+    }
+
+    private func installCallbacks(_ callbacks: AnimationTrackCallbacks) {
         clearSubscription()
         animationCallbacks = callbacks
         parser.attach(callbacks)
@@ -161,6 +196,7 @@ private enum TRTCError: LocalizedError {
     }
 
     public override func publishAudioTrack() async throws {
+        guard host == nil else { throw TRTCError.hostAudio }
         guard connectionState == .connected, let room else { throw TRTCError.disconnected }
         microphone.start { room.cloud.startLocalAudio(.default) }
     }
@@ -169,7 +205,7 @@ private enum TRTCError: LocalizedError {
         microphone.stop { room?.cloud.stopLocalAudio() }
     }
 
-    public override func getNativeClient() -> Any? { room?.cloud }
+    public override func getNativeClient() -> Any? { host?.cloud ?? room?.cloud }
 
     // The SDK delivers the custom SEI body directly. Its delegate does not expose
     // the NAL header or a capture timestamp. Only accept complete Prism envelopes.
@@ -255,5 +291,34 @@ private enum TRTCError: LocalizedError {
         guard publishing else { return }
         publishing = false
         stop()
+    }
+}
+
+extension AvatarPlayer {
+    /// Listen to the configured publisher on a host-owned cloud. The host manages media and room membership.
+    public func attach(to cloud: TRTCCloud) throws {
+        try attachHost { provider, callbacks in
+            guard let trtc = provider as? TRTCProvider else { throw AvatarPlayerError.externalEngineUnsupported }
+            try trtc.attachHost(cloud, callbacks: callbacks)
+        }
+    }
+}
+
+// A host may deliver delegate calls on its own queue. Never change its queue.
+final class HostSEIListener: NSObject, TRTCCloudDelegate, Sendable {
+    let publisher: String
+    let deliver: @MainActor @Sendable (HostSEIListener, Data) -> Void
+
+    init(publisher: String, deliver: @escaping @MainActor @Sendable (HostSEIListener, Data) -> Void) {
+        self.publisher = publisher
+        self.deliver = deliver
+    }
+
+    func onRecvSEIMsg(_ userId: String, message: Data) {
+        guard userId == publisher, (5...1000).contains(message.count) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.deliver(self, message)
+        }
     }
 }

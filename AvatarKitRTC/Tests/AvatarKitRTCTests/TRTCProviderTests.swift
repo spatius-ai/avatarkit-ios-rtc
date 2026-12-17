@@ -8,6 +8,35 @@ import TXLiteAVSDK_TRTC
         TRTCConnectionConfig(sdkAppId: 1, roomId: room, userId: "viewer", userSig: "test", publisherId: "avatar")
     }
 
+    func testBorrowedCloudFiltersAndIsolatesReattachment() async throws {
+        let cloud = TRTCCloud.sharedInstance().createSub()
+        defer { TRTCCloud.sharedInstance().destroySubCloud(cloud) }
+        let provider = TRTCProvider(publisherId: "avatar")
+        let frames = Frames()
+        XCTAssertThrowsError(try TRTCProvider().attachHost(cloud, callbacks: frames))
+        try provider.attachHost(cloud, callbacks: frames)
+        XCTAssertThrowsError(try provider.attachHost(cloud, callbacks: frames))
+        XCTAssertTrue(provider.getNativeClient() as? TRTCCloud === cloud)
+        do { try await provider.publishAudioTrack(); XCTFail("Host owns audio") } catch {}
+        let old = try XCTUnwrap(provider.host?.listener)
+        let body: [UInt8] = [1, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 3]
+        let packet = Data([2, UInt8(body.count), 0, 0, 0] + body)
+        old.onRecvSEIMsg("avatar", message: packet)
+        await provider.disconnect()
+        XCTAssertNil(provider.getNativeClient())
+        try provider.attachHost(cloud, callbacks: frames)
+        old.onRecvSEIMsg("avatar", message: packet)
+        let current = try XCTUnwrap(provider.host?.listener)
+        await Task.detached {
+            current.onRecvSEIMsg("other", message: packet)
+            current.onRecvSEIMsg("avatar", message: packet)
+        }.value
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        XCTAssertEqual(frames.sequences, [1])
+        await provider.disconnect()
+        XCTAssertEqual(provider.connectionState, .disconnected)
+    }
+
     func testMicrophoneFailureAndStopPermitRetry() {
         let microphone = TRTCMicrophone()
         var starts = 0

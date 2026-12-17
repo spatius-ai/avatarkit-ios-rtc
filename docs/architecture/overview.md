@@ -20,7 +20,7 @@ ObjC++ bridge under `Sources/AvatarKitAgoraBridge/`.
 | `AnimationHandler.swift` | 1613 | **Playback core.** Jitter buffer, the single playback clock, transition generation, stall watchdog, per-round stats and traces. Not public |
 | `RTCProvider.swift` | 249 | `AnimationTrackCallbacks` (`:7`), `TransportStats` (`:52`), `RTCProviderEvent` (`:102`), `RTCProvider` (`:112`), `BaseRTCProvider` (`:167`) |
 | `Types.swift` | 97 | Pure data types; imports only Foundation |
-| `Providers/AgoraProvider.swift` | 560 | The only provider. Engine lifecycle, encoded-frame observer, external-engine attach, audio publishing, transport stats |
+| `Providers/AgoraProvider.swift` | 560 | Agora engine lifecycle, encoded-frame observer, external-engine attach, audio publishing, transport stats |
 | `Providers/H264SEIExtractor.swift` | 163 | **Stateless `enum`.** NAL slicing, SEI NALU parsing, EBSP→RBSP |
 | `Providers/SEIPacketParser.swift` | 351 | `@MainActor final class`. Our own SEI wire format → typed events. **Carries session state** |
 | `Utils/Telemetry.swift` | 189 | Forwards to the host's `@_spi(RTC) RTCTelemetry` |
@@ -106,7 +106,7 @@ first `.speaking` edge would be deduplicated away.
 `AgoraRtcEngineDelegate`, and supplies the state machine plus event boilerplate;
 the rest is `fatalError("subclass must override …")`.
 
-**`AgoraProvider` is the only implementation** — no LiveKit anywhere.
+Use `AgoraProvider` or the optional [TRTCProvider](trtc.md).
 
 > A trap worth keeping (`RTCProvider.swift:187-195`): `getTransportStats` must be
 > declared `open` **on the class**, not left as a protocol-extension default.
@@ -278,8 +278,8 @@ the host's engine (`:230-241`).
 affects subsequent joins, and route B has no join-timeout fallback, so a silent
 failure becomes an unexplained black screen.
 
-> **Same shape as Android, different from web**: attach is Agora-only and hard
-> type-checked; attach is synchronous while detach is async.
+> Both native players support Agora and [Tencent TRTC](trtc.md).
+> Use `try player.attach(to: cloud)` for TRTC and `await player.detach()` to release it.
 
 ## 8. Threading
 

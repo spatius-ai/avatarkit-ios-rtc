@@ -269,6 +269,10 @@ import AvatarKitAgoraBridge
     }
 
     public override func subscribeAnimationTrack(_ callbacks: AnimationTrackCallbacks) async {
+        installAnimationCallbacks(callbacks)
+    }
+
+    func installAnimationCallbacks(_ callbacks: AnimationTrackCallbacks) {
         animationCallbacks = callbacks
         parser.attach(callbacks)
     }

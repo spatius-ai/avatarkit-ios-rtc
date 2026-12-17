@@ -39,9 +39,23 @@ and device permission handling require device validation.
 
 ## Integration scope
 
-Use `AvatarPlayer.connect` and `disconnect` for TRTC. The native player currently
-supports `attach` and `detach` for Agora only. A host-owned TRTC room can coexist
-with the provider's subcloud, but the provider joins its own room.
+Use `connect` for a player-owned room. To reuse a TRTCCloud already in a room,
+call `attach` on the main thread with an RTC avatar view. The host keeps the
+publisher's main video stream subscribed for SEI and controls audio, microphone,
+reconnection and room membership.
+
+```swift
+let provider = TRTCProvider(publisherId: avatarPublisherId)
+let player = AvatarPlayer(provider: provider, avatarView: avatarView)
+try player.attach(to: cloud)
+// When the avatar is no longer needed
+await player.detach()
+```
+
+The player listens only to the configured publisher. Both `detach()` and
+`disconnect()` remove its listener and leave the host's call running.
+You can attach again to resume receiving new packets. In a player-owned
+room, `detach()` has no effect. Use `disconnect()` to leave.
 
 This development build requires an AvatarKit main SDK with per-view driving
 mode support. Validate the minimum main SDK dependency before publishing.

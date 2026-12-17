@@ -4,6 +4,7 @@
 
 ### Added
 
+- Attach to an existing Tencent TRTC session and detach without interrupting the host call.
 - Optional Tencent TRTC provider for avatar animation and audio, using an independent room with publisher filtering, reconnection and microphone failure recovery. Existing Agora integration remains available.
 - String and numeric room IDs are supported as distinct namespaces, with optional private map keys.
 

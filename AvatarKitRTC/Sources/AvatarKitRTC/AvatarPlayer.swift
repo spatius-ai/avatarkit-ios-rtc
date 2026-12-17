@@ -58,6 +58,8 @@ public enum AvatarPlayerEvent: Sendable {
     private var animationHandler: AnimationHandler!
 
     private var isTearingDown = false
+    private var attached = false
+    private var connecting = false
     private var _isConnected = false
     public var isConnected: Bool { _isConnected }
 
@@ -143,6 +145,7 @@ public enum AvatarPlayerEvent: Sendable {
     private func retireForModeChange() async {
         stopTransportStatsSampling()
         animationHandler.dispose()
+        attached = false
         await provider.disconnect() // External engines detach without leaving the host's channel.
         // The native mode switch generates the tail and resumes idle.
         _isConnected = false
@@ -197,11 +200,14 @@ public enum AvatarPlayerEvent: Sendable {
 
     public func connect(_ config: RTCConnectionConfig) async throws {
         guard canUseView else { throw CancellationError() }
-        guard !_isConnected, !isTearingDown else {
+        guard !_isConnected, !isTearingDown, !connecting else {
             throw AvatarPlayerError.alreadyConnected
         }
 
         try claimDriver()
+        connecting = true
+        defer { connecting = false }
+        attached = false
         lastConnectionConfig = config
         connectStartTime = nowMs()
         Telemetry.event("rtc_connect_start", level: .info, ["provider": providerName])
@@ -251,21 +257,29 @@ public enum AvatarPlayerEvent: Sendable {
     /// - Note: The provider must be an `AgoraProvider`. Do not mix with
     ///   `connect(_:)` — the managed and external-engine paths are exclusive.
     public func attach(to engine: AgoraRtcEngineKit) throws {
+        try attachHost { provider, callbacks in
+            guard let agora = provider as? AgoraProvider else {
+                throw AvatarPlayerError.externalEngineUnsupported
+            }
+            try agora.attachExternalEngine(engine)
+            agora.installAnimationCallbacks(callbacks)
+        }
+    }
+
+    // The optional TRTC module supplies the typed overload without linking Tencent into Core.
+    @_spi(TRTC) public func attachHost(_ install: (RTCProvider, AnimationTrackCallbacks) throws -> Void) throws {
         guard canUseView else { throw CancellationError() }
-        guard !_isConnected, !isTearingDown else {
+        guard !_isConnected, !isTearingDown, !connecting else {
             throw AvatarPlayerError.alreadyConnected
         }
-        guard let agora = provider as? AgoraProvider else {
-            throw AvatarPlayerError.externalEngineUnsupported
-        }
-
         try claimDriver()
+        connecting = true
+        defer { connecting = false }
         Telemetry.event("rtc_attach_start", level: .info, ["provider": providerName])
-        // Wire up the animation/render callbacks exactly as connect() does —
-        // without this the SEI payloads would be parsed but never rendered.
-        Task { await setupAnimationCallbacks() }
         do {
-            try agora.attachExternalEngine(engine)
+            try install(provider, AnimationCallbacksBridge(player: self))
+            attached = true
+            lastConnectionConfig = nil
             _isConnected = true
             sessionStartTime = nowMs()
             stallCount = 0
@@ -289,12 +303,14 @@ public enum AvatarPlayerEvent: Sendable {
     /// host's engine (no leaveChannel / destroy).
     public func detach() async {
         guard isCurrentDriver else { return }
-        guard _isConnected, let agora = provider as? AgoraProvider else { return }
+        guard _isConnected, attached else { return }
         guard !isTearingDown else { return }
         isTearingDown = true
         defer { isTearingDown = false }
         stopTransportStatsSampling()
-        agora.detachExternalEngine()
+        attached = false
+        if let agora = provider as? AgoraProvider { agora.detachExternalEngine() }
+        else { await provider.disconnect() }
         hasActiveAnimationSession = false
         isTrackingPrimed = false
         animationHandler.dispose()
@@ -324,6 +340,7 @@ public enum AvatarPlayerEvent: Sendable {
     }
 
     public func disconnect() async {
+        if attached { await detach(); return }
         guard isCurrentDriver else { return }
         guard _isConnected else { return }
         guard !isTearingDown else { return }
@@ -756,7 +773,7 @@ public enum AvatarPlayerError: LocalizedError {
         case .alreadyConnected: return "Already connected. Please disconnect first."
         case .notConnected: return "Not connected. Please call connect() first."
         case .noPreviousConnection: return "Cannot reconnect: no previous connection."
-        case .externalEngineUnsupported: return "attach(to:) requires an AgoraProvider."
+        case .externalEngineUnsupported: return "Use the RTC provider matching the supplied engine."
         }
     }
 }
