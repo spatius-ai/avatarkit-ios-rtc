@@ -539,7 +539,13 @@ for identity, want in (("avatarkit-ios-rtc", version),
     got = pins.get(identity)
     matches = got == want
     if identity == "avatarkit-ios-release":
-        matches = bool(got and re.fullmatch(r"\d+\.\d+\.\d+", got) and tuple(map(int, main.split("."))) <= tuple(map(int, got.split("."))) < (2, 0, 0))
+        # Accept the declared prerelease itself or compatible stable 1.x releases.
+        # A different prerelease needs independent release validation.
+        floor = re.fullmatch(r"(1\.\d+\.\d+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", main)
+        stable = re.fullmatch(r"1\.\d+\.\d+", got or "")
+        matches = bool(floor and (got == main or (
+            stable and tuple(map(int, got.split("."))) >= tuple(map(int, floor[1].split(".")))
+        )))
     status = "PASS" if matches else "FAIL"
     suffix = "" if matches else f" (expected {want}; main SDK allows compatible 1.x)"
     print(f"{status} spm resolve {identity}: {got}{suffix}")
