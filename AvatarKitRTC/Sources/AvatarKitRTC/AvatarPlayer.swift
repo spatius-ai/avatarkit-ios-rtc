@@ -57,13 +57,14 @@ public enum AvatarPlayerEvent: Sendable {
     private let providerName: String
     private var animationHandler: AnimationHandler!
 
+    private var isTearingDown = false
     private var _isConnected = false
     public var isConnected: Bool { _isConnected }
 
     /// Whether the avatar is currently speaking on screen, at render level:
     /// `.speaking` from the first rendered frame of a round (its opening
     /// transition, or the first stream frame if that packet was lost) until
-    /// the closing transition has fully played out or playback was cut back
+    /// the closing transition starts or playback is cut back
     /// to idle (stall, bare idle packet, disconnect). `.idle` before any
     /// round. Every change is also delivered as
     /// `AvatarPlayerEvent.conversationStateChanged`.
@@ -196,7 +197,7 @@ public enum AvatarPlayerEvent: Sendable {
 
     public func connect(_ config: RTCConnectionConfig) async throws {
         guard canUseView else { throw CancellationError() }
-        guard !_isConnected else {
+        guard !_isConnected, !isTearingDown else {
             throw AvatarPlayerError.alreadyConnected
         }
 
@@ -251,7 +252,7 @@ public enum AvatarPlayerEvent: Sendable {
     ///   `connect(_:)` — the managed and external-engine paths are exclusive.
     public func attach(to engine: AgoraRtcEngineKit) throws {
         guard canUseView else { throw CancellationError() }
-        guard !_isConnected else {
+        guard !_isConnected, !isTearingDown else {
             throw AvatarPlayerError.alreadyConnected
         }
         guard let agora = provider as? AgoraProvider else {
@@ -289,8 +290,13 @@ public enum AvatarPlayerEvent: Sendable {
     public func detach() async {
         guard isCurrentDriver else { return }
         guard _isConnected, let agora = provider as? AgoraProvider else { return }
+        guard !isTearingDown else { return }
+        isTearingDown = true
+        defer { isTearingDown = false }
         stopTransportStatsSampling()
         agora.detachExternalEngine()
+        hasActiveAnimationSession = false
+        isTrackingPrimed = false
         animationHandler.dispose()
         await playTransitionToIdle()
         _isConnected = false
@@ -306,6 +312,8 @@ public enum AvatarPlayerEvent: Sendable {
         let transitionFrames = avatarView.generateTransitionToIdle(
             frameCount: Self.DISCONNECT_TRANSITION_FRAMES
         )
+        // Speech ends here. Keep rendering the visual tail before restarting the idle loop.
+        handleConversationStateChanged(.idle)
         for frame in transitionFrames {
             guard isCurrentDriver else { return }
             avatarView.renderFrameSync(frame, startIdle: false)
@@ -313,15 +321,14 @@ public enum AvatarPlayerEvent: Sendable {
         }
         guard isCurrentDriver else { return }
         avatarView.renderFrameSync(nil, startIdle: true)
-        // This runs after the handler has been disposed, so its callback will
-        // not report the return to idle; the player is the single source of
-        // truth for the state and closes the round here.
-        handleConversationStateChanged(.idle)
     }
 
     public func disconnect() async {
         guard isCurrentDriver else { return }
         guard _isConnected else { return }
+        guard !isTearingDown else { return }
+        isTearingDown = true
+        defer { isTearingDown = false }
 
         if hasPublishedAudio {
             await unpublishAudio()
@@ -331,6 +338,8 @@ public enum AvatarPlayerEvent: Sendable {
         let summary = animationHandler.getSessionSummary()
         await provider.disconnect()
         guard isCurrentDriver else { return }
+        hasActiveAnimationSession = false
+        isTrackingPrimed = false
         animationHandler.dispose()
         await playTransitionToIdle()
         _isConnected = false
@@ -485,7 +494,8 @@ public enum AvatarPlayerEvent: Sendable {
                 self._isConnected = false
                 self.hasActiveAnimationSession = false
                 self.isTrackingPrimed = false
-                self.animationHandler.startIdle()
+                // Local teardown owns the last frame and the idle notification.
+                if !self.isTearingDown { self.animationHandler.startIdle() }
                 self.emit(.disconnected)
             case .error(let msg):
                 Telemetry.event("rtc_error", level: .error, [
@@ -500,7 +510,7 @@ public enum AvatarPlayerEvent: Sendable {
     }
 
     fileprivate func handleAnimationData(_ data: Data, metadata: AnimationFrameMetadata) {
-        guard isCurrentDriver else { return }
+        guard isCurrentDriver, !isTearingDown else { return }
         if !hasActiveAnimationSession {
             if !isTrackingPrimed {
                 animationHandler.resetTracking()
@@ -517,20 +527,20 @@ public enum AvatarPlayerEvent: Sendable {
     }
 
     fileprivate func handleTransition(_ data: Data, count: Int) {
-        guard isCurrentDriver else { return }
+        guard isCurrentDriver, !isTearingDown else { return }
         conversationCount += 1
         sampleTransportStats()
         animationHandler.handleTransitionData(data, frameCount: count)
     }
 
     fileprivate func handleTransitionEnd(_ data: Data, count: Int) {
-        guard isCurrentDriver else { return }
+        guard isCurrentDriver, !isTearingDown else { return }
         sampleTransportStats()
         animationHandler.handleTransitionToIdle(data, frameCount: count)
     }
 
     fileprivate func handleIdleStart() {
-        guard isCurrentDriver else { return }
+        guard isCurrentDriver, !isTearingDown else { return }
         // Idle packets can race with start-transition packets.
         if animationHandler.isInTransition {
             hasActiveAnimationSession = false

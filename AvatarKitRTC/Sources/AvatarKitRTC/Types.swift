@@ -12,7 +12,7 @@ public enum RTCConnectionState: String, Sendable {
 /// Whether the avatar is speaking on screen, as seen by the RTC player.
 ///
 /// Render-level and edge-triggered: `.speaking` from the first rendered frame
-/// of a round until its closing transition has fully played out (or playback
+/// of a round until its closing transition starts (or playback
 /// was cut back to idle). Unrelated to the main SDK's `ConversationState` —
 /// RTC drives the renderer directly, so that callback never fires in RTC mode.
 public enum RTCConversationState: String, Sendable {

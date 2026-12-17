@@ -498,10 +498,19 @@ enum MockTestCases {
                  name: "disconnect emits .disconnected",
                  group: "Mock: Events",
                  timeoutMs: 5_000) { ctx in
+            await pushFrames(ctx, count: 10, markLastAsEnd: true)
+            try ctx.assert(ctx.player.conversationState == .speaking, "expected active speech")
             ctx.resetEvents()
             await ctx.player.disconnect()
             await ctx.wait(200)
-            try ctx.assert(hasEvent(ctx.capturedEvents, .disconnected), "expected .disconnected")
+            let order = ctx.capturedEvents.compactMap { event -> String? in
+                switch event {
+                case .disconnected: return "disconnected"
+                case .conversationStateChanged(.idle): return "idle"
+                default: return nil
+                }
+            }
+            try ctx.assert(order == ["disconnected", "idle"], "unexpected teardown order: \(order)")
             // Restore so subsequent cases are connected.
             try await ctx.player.reconnect()
         },

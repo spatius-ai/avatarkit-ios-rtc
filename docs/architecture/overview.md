@@ -76,7 +76,7 @@ avatar is speaking on screen, as `RTCConversationState.idle` / `.speaking`
 The semantics are **render-level and edge-triggered**. `.speaking` begins when
 the first frame of a round is put on screen: the opening transition's first
 frame, or the first stream frame when the transition packet was lost. `.idle`
-begins when the closing transition has fully played out, or when playback is cut
+begins when the closing transition starts, or when playback is cut
 back to idle without one — stall watchdog, bare idle packet, provider
 disconnect, or the host's own `disconnect()` / `detach()`. The event fires only
 on an actual change; the initial value is `.idle` and nothing fires at
@@ -86,7 +86,7 @@ The source of truth is `AnimationHandler.isIdle`, written only through
 `setIdle(_:)` (`AnimationHandler.swift:635`), which reports a flip via
 `AnimationHandlerConfig.onConversationStateChanged` (`:36`). Every render
 path goes through it — buffered frames, the direct path (`:360`), transition
-frames, and the end of the closing transition (`:1430`). The player keeps the
+frames, and the start of the closing transition. The player keeps the
 single player-level value and emits from there (`AvatarPlayer.swift:539`);
 the host-initiated teardown `playTransitionToIdle()` runs after the handler has
 been disposed, so the player closes the round itself (`:300`). The

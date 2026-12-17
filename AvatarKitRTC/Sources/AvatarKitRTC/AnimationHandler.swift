@@ -320,7 +320,9 @@ public struct AnimationSessionSummary: Sendable {
         // idle, and a streamed frame means a new round has begun, so it must
         // give way.
         if isPlayingTransition && isTransitioningToIdle {
+            finishRound()
             stopTransition()
+            resetTracking()
         }
 
         let now = nowMs()
@@ -402,6 +404,7 @@ public struct AnimationSessionSummary: Sendable {
         // normally. generateTransitionToFrame anchors on the current rendered
         // frame, so it smoothly continues from wherever the end transition was.
         if isPlayingTransition && isTransitioningToIdle {
+            finishRound()
             stopTransition()
             resetTracking()
         }
@@ -546,6 +549,10 @@ public struct AnimationSessionSummary: Sendable {
         transitionFrameIndex = 0
         isGeneratingEndTransition = false
 
+        // The last speech frame has drained. An idle listener may start the next round.
+        setIdle(true)
+        guard isPlayingTransition, isTransitioningToIdle else { return }
+
         // Resume the grid the stream was on rather than re-anchoring to this
         // instant, so the transition's opening frame lands one full interval
         // after the last stream frame instead of right on its heels.
@@ -554,20 +561,7 @@ public struct AnimationSessionSummary: Sendable {
 
     /// Switch to idle animation immediately. Reports conversation stats first.
     func startIdle() {
-        submitSpeakingRound()
-        // Every route to idle lands here. A transition-end packet has already
-        // recorded its reason; anything still unset arrived another way — the
-        // watchdog giving up, or a bare idle packet with no end transition,
-        // which cuts straight to idle with no blend and is what a viewer sees
-        // as a jump.
-        if conversationQuality.endReason == .none {
-            conversationQuality.endReason = isStalledFallback ? .stallTimeout : .idlePacket
-            conversationQuality.tailDiscarded = frameBuffer.count
-        }
-        closeStallRun()
-        reportConversationStats()
-        isInSession = false
-        hasReportedStall = false
+        finishRound()
 
         // Already idle — do not re-enter. Re-rendering idle resets AvatarKit's
         // idle frame index to 0, which snaps the pose mid-loop instead of
@@ -577,6 +571,19 @@ public struct AnimationSessionSummary: Sendable {
         stopPlaybackClock()
         renderer.renderFrame(nil, startIdle: true)
         logRenderedFrame(source: "idle", seq: nil, isRecovered: false)
+    }
+
+    private func finishRound(disconnecting: Bool = false) {
+        submitSpeakingRound()
+        // Preserve the cause recorded by an earlier end transition.
+        if conversationQuality.endReason == .none {
+            conversationQuality.endReason = disconnecting ? .disconnect : (isStalledFallback ? .stallTimeout : .idlePacket)
+            conversationQuality.tailDiscarded = frameBuffer.count
+        }
+        closeStallRun()
+        reportConversationStats()
+        isInSession = false
+        hasReportedStall = false
     }
 
     /// Reset session-level frame tracking (called at session boundaries).
@@ -634,7 +641,7 @@ public struct AnimationSessionSummary: Sendable {
     }
 
     func dispose() {
-        submitSpeakingRound()
+        if isInSession { finishRound(disconnecting: true) } else { submitSpeakingRound() }
         stopTransition()
         stopWatchdog()
         // Reset the idle flag silently — a direct store, not setIdle(), so no
@@ -642,7 +649,7 @@ public struct AnimationSessionSummary: Sendable {
         // detach() dispose it *before* AvatarPlayer plays its own transition
         // to idle: left false, the next round's first .speaking edge would be
         // swallowed by setIdle's dedupe. The host-visible final .idle for this
-        // teardown is emitted by AvatarPlayer once that transition has played.
+        // teardown is emitted by AvatarPlayer when that transition starts.
         isIdle = true
     }
 
@@ -1447,11 +1454,7 @@ public struct AnimationSessionSummary: Sendable {
                 isInSession = false
                 lastRenderedFrameSeq = -1
                 hasHandledTransitionStart = false
-                // The end transition has fully played out: this is where the
-                // round is back to idle. Flag it, as startIdle() does on the
-                // abnormal routes — otherwise the trailing idle packet would
-                // re-enter idle and snap the pose mid-loop.
-                setIdle(true)
+                // Only the visual handoff remains. The conversation is already idle.
                 renderer.renderFrame(nil, startIdle: true)
                 logRenderedFrame(source: "idle", seq: nil, isRecovered: false)
                 return true
@@ -1472,7 +1475,7 @@ public struct AnimationSessionSummary: Sendable {
             return false
         }
         let frame = transitionFrames[transitionFrameIndex]
-        setIdle(false)
+        if !isTransitioningToIdle { setIdle(false) }
         renderer.renderFrame(frame, startIdle: false)
         // The picture moved, so any freeze is over — a transition frame ends it
         // exactly as a stream frame does. Closing on the render itself rather

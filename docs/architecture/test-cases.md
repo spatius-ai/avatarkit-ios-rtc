@@ -31,7 +31,7 @@ Coverage:
   `AvatarRendererAdapter` and pins the render-level conversation-state edge:
   `.speaking` exactly once on the first rendered frame (start transition,
   buffered stream, or direct path), `.idle` exactly once when the end transition
-  has played out or `startIdle()` runs while speaking, nothing when already idle
+  starts or `startIdle()` runs while speaking, nothing when already idle
   or at construction, and a silent reset on `dispose()` so the next round after a
   reconnect edges again. `AvatarPlayer` itself cannot be constructed there
   (`AvatarView` needs a loaded `Avatar`), so the player-level getter is covered by

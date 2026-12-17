@@ -117,22 +117,36 @@ final class ConversationStateTests: XCTestCase {
 
     // MARK: - idle
 
-    func testEndTransitionCompletionEmitsIdleExactlyOnce() async throws {
+    func testEndTransitionStartEmitsIdleExactlyOnce() async throws {
         makeHandler(jitterBuffer: false)
         handler.handleAnimationData(payload, frameSeq: 0, isRecovered: false)
         XCTAssertEqual(states, [.speaking])
 
         handler.handleTransitionToIdle(payload, frameCount: 2)
+        XCTAssertEqual(states, [.speaking, .idle])
+        XCTAssertEqual(renderer.idleStarts, 0)
         // Two transition frames on the clock, then the completion slot.
         try await settle(ms: 300)
 
         XCTAssertEqual(states, [.speaking, .idle])
+        XCTAssertEqual(renderer.frameRenders, 3)
         XCTAssertEqual(renderer.idleStarts, 1, "idle loop handed back exactly once")
 
         // Trailing idle packet after the transition: already idle, nothing more.
         handler.startIdle()
         XCTAssertEqual(states, [.speaking, .idle])
         XCTAssertEqual(renderer.idleStarts, 1)
+    }
+
+    func testNextRoundCanInterruptClosingTransition() async throws {
+        makeHandler(jitterBuffer: false)
+        handler.handleAnimationData(payload, frameSeq: 5, isRecovered: false)
+        handler.handleTransitionToIdle(payload, frameCount: 3)
+        handler.handleAnimationData(payload, frameSeq: 0, isRecovered: false)
+        try await settle(ms: 300)
+        XCTAssertEqual(states, [.speaking, .idle, .speaking])
+        XCTAssertEqual(renderer.protobufRenders, 2)
+        XCTAssertEqual(renderer.idleStarts, 0)
     }
 
     func testStartIdleWhenAlreadyIdleEmitsNothing() {
