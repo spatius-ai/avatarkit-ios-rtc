@@ -181,10 +181,18 @@ private enum TRTCError: LocalizedError {
         installCallbacks(callbacks)
     }
 
-    private func installCallbacks(_ callbacks: AnimationTrackCallbacks) {
+    func installCallbacks(_ callbacks: AnimationTrackCallbacks, announce: @escaping (Data) -> Bool) {
         clearSubscription()
         animationCallbacks = callbacks
-        parser.attach(callbacks)
+        parser.attach(callbacks, send: announce, error: { [weak self] in self?.emit(.error($0)) })
+        if room?.videoAvailable == true { parser.subscribed() }
+    }
+
+    private func installCallbacks(_ callbacks: AnimationTrackCallbacks) {
+        installCallbacks(callbacks) { [weak self] data in
+            guard let cloud = self?.host?.cloud ?? self?.room?.cloud else { return false }
+            return cloud.sendCustomCmdMsg(7, data: data, reliable: true, ordered: true)
+        }
     }
 
     public override func unsubscribeAnimationTrack() async { clearSubscription() }
@@ -208,12 +216,20 @@ private enum TRTCError: LocalizedError {
     public override func getNativeClient() -> Any? { host?.cloud ?? room?.cloud }
 
     // The SDK delivers the custom SEI body directly. Its delegate does not expose
-    // the NAL header or a capture timestamp. Only accept complete Prism envelopes.
+    // the NAL header or a capture timestamp. Accept complete legacy and marked envelopes.
+    fileprivate func videoSubscribed(_ source: TRTCRoom) {
+        if room === source { parser.subscribed() }
+    }
+
     fileprivate func receive(_ message: Data) {
+        parser.subscribed()
         guard (5...1000).contains(message.count), let flags = message.first,
-              flags & 0xc0 == 0 else { return }
+              flags & 0xc0 == 0 || flags == 0x88 else { return }
         let length = message.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1, as: UInt32.self) }
-        guard UInt32(littleEndian: length) == UInt32(message.count - 5) else { return }
+        let size = Int(UInt32(littleEndian: length))
+        guard size == message.count - 5 ||
+              (size > 0 && size == message.count - 8 && flags & 9 == 8 &&
+               message.suffix(3).elementsEqual([83, 80, 1])) else { return }
         parser.handleSEIPayload(message)
     }
 }
@@ -259,9 +275,12 @@ private enum TRTCError: LocalizedError {
         if provider?.connectionState == .reconnecting { provider?.setConnectionState(.connected) }
     }
 
+    private(set) var videoAvailable = false
     func onUserVideoAvailable(_ userId: String, available: Bool) {
         guard provider != nil, userId == publisherId else { return }
+        videoAvailable = available
         if available {
+            provider?.videoSubscribed(self)
             cloud.startRemoteView(userId, streamType: .big, view: nil)
         } else {
             cloud.stopRemoteView(userId, streamType: .big)

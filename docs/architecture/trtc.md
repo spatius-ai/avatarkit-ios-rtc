@@ -3,7 +3,7 @@
 Select the `AvatarKitTRTC` Swift Package product and `import AvatarKitTRTC`.
 For CocoaPods, select `AvatarKitRTC/TRTC`; its types belong to `AvatarKitRTC`.
 The default CocoaPods Core subspec keeps the existing Agora integration.
-Tencent TRTC is pinned to 13.6.21648, independently of the compatible AvatarKit 1.x range.
+Tencent TRTC is pinned to 13.6.21648, independently of the compatible AvatarKit 2.x range.
 
 ```swift
 let provider = TRTCProvider()

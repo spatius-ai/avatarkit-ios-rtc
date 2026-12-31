@@ -162,7 +162,7 @@ VERSION_LOCATIONS = [
     ("main", "Package.swift", "avatarkit-ios-release minimum",
      r'avatarkit-ios-release\.git",\s*from:\s*"([^"]+)"'),
     ("main", "AvatarKitRTC/AvatarKitRTC.podspec", "dependency SpatiusAvatarKit",
-     r'^\s*spec\.dependency\s+"SpatiusAvatarKit",\s*">= ([^"]+)",\s*"< 2\.0\.0"\s*$'),
+     r'^\s*spec\.dependency\s+"SpatiusAvatarKit",\s*">= ([^"]+)",\s*"< 3\.0\.0"\s*$'),
     ("main", "README.md", "Requirements AvatarKit",
      r'^- `AvatarKit` (\S+)'),
     ("protobuf", "Package.swift", "swift-protobuf exact",
@@ -339,7 +339,7 @@ expected_deps = {agora_pod: [agora]}
 if pod == "AvatarKitRTC":
     expected_deps.update({
         "AvatarKitAgoraBridge": [version],
-        "SpatiusAvatarKit": [f">= {main}", "< 2.0.0"],
+        "SpatiusAvatarKit": [f">= {main}", "< 3.0.0"],
         "SwiftProtobuf": [protobuf],
     })
 problems = []
@@ -539,15 +539,15 @@ for identity, want in (("avatarkit-ios-rtc", version),
     got = pins.get(identity)
     matches = got == want
     if identity == "avatarkit-ios-release":
-        # Accept the declared prerelease itself or compatible stable 1.x releases.
+        # Accept the declared prerelease itself or compatible stable 2.x releases.
         # A different prerelease needs independent release validation.
-        floor = re.fullmatch(r"(1\.\d+\.\d+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", main)
-        stable = re.fullmatch(r"1\.\d+\.\d+", got or "")
+        floor = re.fullmatch(r"(2\.\d+\.\d+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", main)
+        stable = re.fullmatch(r"2\.\d+\.\d+", got or "")
         matches = bool(floor and (got == main or (
             stable and tuple(map(int, got.split("."))) >= tuple(map(int, floor[1].split(".")))
         )))
     status = "PASS" if matches else "FAIL"
-    suffix = "" if matches else f" (expected {want}; main SDK allows compatible 1.x)"
+    suffix = "" if matches else f" (expected {want}; main SDK allows compatible 2.x)"
     print(f"{status} spm resolve {identity}: {got}{suffix}")
 PY
         if picked="$(pick_simulator)"; then

@@ -10,6 +10,8 @@ counts were the main source of drift. The catalog in §2 is the list, and
 
 ## 1. Unit tests
 
+Spectrum tests cover protocol selection, timeout, publisher isolation, ambiguous packet boundaries, transition loss and short-round statistics. MOCK tests inject provider callbacks to exercise state changes. Use live playback to check visible speech and timing.
+
 `AvatarKitRTC/Tests/AvatarKitRTCTests/TRTCProviderTests.swift` covers room namespaces, callback retention, SEI decoding and microphone failure/retry state. Host attachment tests cover publisher filtering, listener cleanup and stale callbacks after reattachment.
 
 Microphone publication fault injection covers capture failure, publication failure,

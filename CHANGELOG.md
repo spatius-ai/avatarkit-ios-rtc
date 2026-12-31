@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.0.0] - 2027-01-01
+
+### Added
+
+- Play Spectrum avatars over Agora and Tencent TRTC with V3 motion and conversation events.
+
+### Changed
+
+- Preserve pending animation when idle signals arrive early and report short speaking rounds.
+
+### ⚡ Breaking Changes
+
+- Requires AvatarKit 2.x and Spectrum assets. Keep RTC 1.x and AvatarKit 1.x for Prism avatars.
+
 ## [1.2.2-beta.1] - 2026-12-18
 
 ### Added

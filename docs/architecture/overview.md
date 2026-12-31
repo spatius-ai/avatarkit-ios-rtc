@@ -4,7 +4,7 @@ Layer: **current state** — describes the SDK as it is at HEAD. Present tense.
 Rewritten in place whenever the code changes; re-verified against source on every
 release ([`release-process.md`](release-process.md) §5).
 
-Pods `AvatarKitRTC` + `AvatarKitAgoraBridge`, v1.2.2-beta.1. Swift 6.
+Pods `AvatarKitRTC` + `AvatarKitAgoraBridge`, v2.0.0. Swift 6.
 
 **This is the RTC glue layer** for the main SDK `AvatarKit`. It pulls animation
 data out of an RTC video stream and drives the main SDK's `AvatarView`.
@@ -137,6 +137,8 @@ Annex-B NALs (`:59`), accepts only `nalType == 6` with payload type 5 or 101
 (`:99`, `:134`), and strips emulation prevention bytes (`:145`). Its header
 (`:11-15`) is explicit that this layer *cannot* tell which SEIs are ours.
 
+`SpectrumHandshake` negotiates the motion protocol for each subscription. `SpectrumPacket` validates compressed payloads and separates control messages from numbered frames. Conversation events are forwarded only to the active driver. The renderer can request ordered round history. Idle signals are deferred during pending playback. The native adapter uses its playback clock for Agora and TRTC and does not provide LiveKit audio-clock synchronization.
+
 **`SEIPacketParser`** is the business layer and **carries session state** — the
 `lastWasIdle` / `isInStartTransition` / `isInEndTransition` latches. Format is
 `[1B flags][4B msgLen LE][payload]` (`:10`) with flags
@@ -152,14 +154,14 @@ frames carry a `[4B frameSeq]` prefix while transition frames do not (`:177-186`
 
 | Distribution | Main SDK dependency | Version |
 |--------------|--------------------|---------|
-| `Package.swift:17` | `avatarkit-ios-release` → `AvatarKit` | **`from: "1.3.12-beta.1"`** |
-| `AvatarKitRTC.podspec:51` | pod **`SpatiusAvatarKit`** | **`">= 1.3.12-beta.1", "< 2.0.0"`** |
+| `Package.swift:17` | `avatarkit-ios-release` → `AvatarKit` | **`from: "2.0.0"`** |
+| `AvatarKitRTC.podspec:51` | pod **`SpatiusAvatarKit`** | **`">= 2.0.0", "< 3.0.0"`** |
 
 > The pod is named `SpatiusAvatarKit` because `AvatarKit` was taken on trunk
 > (`podspec:48-50`); its `module_name` is still `AvatarKit`, so `import` is
 > unchanged.
 
-> Both SPM and CocoaPods accept AvatarKit `>= 1.3.12-beta.1` and `< 2.0.0`.
+> Both SPM and CocoaPods accept AvatarKit `>= 2.0.0` and `< 3.0.0`.
 > Compatible main SDK updates do not require an RTC release.
 
 Third-party deps are pinned too: SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2. The Agora pin is
@@ -203,7 +205,7 @@ signature (`Package.swift:19-24`).
 ### `AnimationHandler` is only partly decoupled
 
 It has the same `AvatarRendererAdapter` abstraction as Android and web
-(`AnimationHandler.swift:15-21`, five methods), **but `AnimationHandler.swift:2`
+(`AnimationHandler.swift:15-21`, six methods and a history flag), **but `AnimationHandler.swift:2`
 is `@_spi(RTC) import AvatarKit`** and the protocol's own signatures carry the
 main SDK's `Frame` type (`:17-19`), as does `transitionFrames: [Frame]` (`:176`).
 So the abstraction isolates `AvatarView`, not AvatarKit's type system —
@@ -222,7 +224,7 @@ handler.**
 | Constant | Value | Location |
 |----------|------:|----------|
 | `stallTimeoutMs` | 5000 | `AnimationHandler.swift:203` |
-| `bufferMaxSize` | 4 | `:217` |
+| `bufferMaxSize` | 512 | `:217` |
 | `bufferInitialFill` | 2 | `:218` |
 | `frameIntervalMs` | 40 | `:238` |
 | `transitionStartFrameCount` | 8 | `:25` |
@@ -305,7 +307,7 @@ Agora delegate callbacks are `nonisolated` and hop back via
 | | `AvatarKitRTC.podspec` | `AvatarKitAgoraBridge.podspec` |
 |---|---|---|
 | Sources | `Sources/AvatarKitRTC/**/*.swift` (`:24`) | `Sources/AvatarKitAgoraBridge/**/*.{h,mm}` (`:21`) |
-| Dependencies | AvatarKitAgoraBridge 1.2.2-beta.1, SpatiusAvatarKit >= 1.3.12-beta.1 and < 2.0.0, SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2 (`:47-55`) | AgoraRtcEngine_iOS 4.5.2 only (`:26`) |
+| Dependencies | AvatarKitAgoraBridge 2.0.0, SpatiusAvatarKit >= 2.0.0 and < 3.0.0, SwiftProtobuf 1.30.0, AgoraRtcEngine_iOS 4.5.2 (`:47-55`) | AgoraRtcEngine_iOS 4.5.2 only (`:26`) |
 | Extra config | `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`, declared **twice** (`:37-42`) | `c++17` + `libc++` (`:27-30`) |
 
 **The split is required, not stylistic** (`RTC:41-43`, `Bridge:6-8`): the Swift
@@ -339,7 +341,7 @@ transition generation, on bare idle, or on dispose. Generated transitions are ne
 collected. The view adapter calls the optional core `addSpeakingRound` API (cached
 reflection on Android, Objective-C selector on iOS), preserving compatibility with
 older main SDK implementations that continue to use interpolation. This release requires
-AvatarKit 1.3.12-beta.1 or later within 1.x on both SPM and CocoaPods; hosts must align their main SDK version.
+AvatarKit 2.0.0 or later within 2.x on both SPM and CocoaPods; hosts must align their main SDK version.
 
 ## Tencent TRTC
 

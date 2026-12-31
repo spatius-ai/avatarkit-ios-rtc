@@ -14,13 +14,16 @@ final class ConversationStateTests: XCTestCase {
     /// Records renderer calls and hands back synthetic transition frames.
     private final class FakeRenderer: AvatarRendererAdapter {
         var rounds: [[Data]] = []
+        var needsRoundHistory: Bool { !filmTail }
+        var filmTail = false
         var roundsAtEndGeneration = 0
         func addSpeakingRound(_ frames: [Data]) { rounds.append(frames) }
+        var shown: [UInt8] = []
         var protobufRenders = 0
         var frameRenders = 0
         var idleStarts = 0
 
-        func renderFromProtobuf(_ data: Data) { protobufRenders += 1 }
+        func renderFromProtobuf(_ data: Data) { shown.append(data[0]); protobufRenders += 1 }
         func renderFrame(_ frame: Frame?, startIdle: Bool) {
             frameRenders += 1
             if startIdle { idleStarts += 1 }
@@ -29,6 +32,7 @@ final class ConversationStateTests: XCTestCase {
             Self.frames(frameCount)
         }
         func generateTransitionToIdle(frameCount: Int) -> [Frame] {
+            if filmTail { return [] }
             roundsAtEndGeneration = rounds.count
             return Self.frames(frameCount)
         }
@@ -229,5 +233,103 @@ final class ConversationStateTests: XCTestCase {
         handler.dispose()
         handler.dispose()
         XCTAssertEqual(renderer.rounds, [[Data([1]), Data([2])]])
+    }
+
+    func testOpeningAcceptsReorderedFramesUntilDisplay() async throws {
+        makeHandler(jitterBuffer: true)
+        for seq in [2, 1, 1, 0] {
+            handler.handleAnimationData(Data([UInt8(seq)]), frameSeq: seq, isRecovered: false)
+        }
+        XCTAssertTrue(renderer.shown.isEmpty)
+        handler.handleTransitionToIdle(payload, frameCount: 2)
+        try await settle(ms: 300)
+        XCTAssertEqual(renderer.shown, [0, 1, 2])
+    }
+
+    func testControlInterruptsQueuedMotionOnlyWhenRequestChanges() async throws {
+        makeHandler(jitterBuffer: true)
+        handler.controlRequest("a")
+        handler.handleAnimationData(Data([1]), frameSeq: 0, isRecovered: false)
+        handler.controlRequest("a")
+        try await settle(ms: 120)
+        XCTAssertEqual(renderer.shown, [1])
+        // Start a fresh 40 ms fill slot. After 120 ms the next in-order
+        // packet of A would already be due and could render synchronously.
+        handler.controlRequest("b")
+        handler.handleAnimationData(Data([2]), frameSeq: 0, isRecovered: false)
+        XCTAssertEqual(renderer.shown, [1])
+        handler.controlRequest("c")
+        try await settle(ms: 150)
+        XCTAssertEqual(renderer.shown, [1])
+        handler.handleAnimationData(Data([3]), frameSeq: 0, isRecovered: false)
+        try await settle(ms: 120)
+        XCTAssertEqual(renderer.shown, [1, 3])
+    }
+
+    func testLostOpeningDoesNotWaitForAnotherPacket() async throws {
+        makeHandler(jitterBuffer: true)
+        handler.handleAnimationData(Data([7]), frameSeq: 7, isRecovered: false)
+        try await settle(ms: 120)
+        XCTAssertEqual(renderer.shown, [7])
+        handler.handleAnimationData(Data([0]), frameSeq: 0, isRecovered: true)
+        try await settle(ms: 80)
+        XCTAssertEqual(renderer.shown, [7])
+    }
+
+    func testShortReplySurvivesEndDuringOpening() async throws {
+        makeHandler(jitterBuffer: true)
+        handler.handleTransitionData(payload, frameCount: 8)
+        handler.handleAnimationData(Data([0]), frameSeq: 0, isRecovered: false)
+        handler.handleTransitionToIdle(payload, frameCount: 2)
+        try await settle(ms: 700)
+        XCTAssertEqual(renderer.shown, [0])
+        XCTAssertEqual(states, [.speaking, .idle])
+    }
+
+    func testIdlePacketCannotDiscardQueuedSpeech() async throws {
+        makeHandler(jitterBuffer: true)
+        handler.handleAnimationData(Data([0]), frameSeq: 0, isRecovered: false)
+        handler.handleAnimationData(Data([2]), frameSeq: 2, isRecovered: false)
+        handler.handleTransitionToIdle(payload, frameCount: 2)
+        XCTAssertTrue(handler.deferIdlePacket())
+        handler.handleAnimationData(Data([1]), frameSeq: 1, isRecovered: true)
+        try await settle(ms: 500)
+        XCTAssertEqual(renderer.shown, [0, 1, 2])
+        XCTAssertEqual(renderer.idleStarts, 1)
+    }
+
+    func testBareIdleDrainsOnce() async throws {
+        makeHandler(jitterBuffer: true)
+        handler.handleAnimationData(Data([0]), frameSeq: 0, isRecovered: false)
+        XCTAssertTrue(handler.deferIdlePacket())
+        XCTAssertTrue(handler.deferIdlePacket())
+        try await settle(ms: 2100)
+        XCTAssertEqual(renderer.shown, [0])
+        XCTAssertEqual(renderer.idleStarts, 1)
+    }
+
+    func testNextRoundWithoutStartStillAcceptsEnd() async throws {
+        makeHandler(jitterBuffer: true)
+        for round in 0..<2 {
+            handler.handleAnimationData(Data([UInt8(round)]), frameSeq: 0, isRecovered: false)
+            handler.handleTransitionToIdle(payload, frameCount: 2)
+            try await settle(ms: 600)
+            XCTAssertEqual(renderer.idleStarts, round + 1)
+        }
+        XCTAssertEqual(renderer.shown, [0, 1])
+    }
+
+    func testShortFilmRoundReportsBeforeSamplerAndOnlyOnce() async throws {
+        makeHandler(jitterBuffer: true)
+        renderer.filmTail = true
+        handler.handleAnimationData(Data([0]), frameSeq: 0, isRecovered: false)
+        handler.handleTransitionToIdle(payload, frameCount: 40)
+        try await settle(ms: 300)
+        XCTAssertEqual(renderer.idleStarts, 1)
+        XCTAssertEqual(handler.getSessionSummary().totalFrames, 1)
+        XCTAssertEqual(handler.getSessionSummary().avgFps, 25)
+        XCTAssertTrue(renderer.rounds.isEmpty)
+        handler.dispose()
+        XCTAssertEqual(handler.getSessionSummary().totalFrames, 1)
     }
 }

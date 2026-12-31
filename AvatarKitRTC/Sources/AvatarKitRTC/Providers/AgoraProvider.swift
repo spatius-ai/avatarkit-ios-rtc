@@ -274,7 +274,17 @@ import AvatarKitAgoraBridge
 
     func installAnimationCallbacks(_ callbacks: AnimationTrackCallbacks) {
         animationCallbacks = callbacks
-        parser.attach(callbacks)
+        var stream: Int?
+        parser.attach(callbacks, send: { [weak self] data in
+            guard let engine = self?.engine else { return false }
+            if stream == nil {
+                var id = 0
+                guard engine.createDataStream(&id, reliable: true, ordered: true) == 0 else { return false }
+                stream = id
+            }
+            guard let stream else { return false }
+            return engine.sendStreamMessage(stream, data: data) == 0
+        }, error: { [weak self] in self?.emit(.error($0)) })
     }
 
     public override func unsubscribeAnimationTrack() async {
@@ -412,6 +422,7 @@ import AvatarKitAgoraBridge
                 guard !payloads.isEmpty || wantDiag else { return }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    self.parser.subscribed()
                     if wantDiag {
                         self.recordNalDiagnostics(uid: uid, frames: frames, nalBytes: bytes, seiCount: payloads.count, headHex: headHex, diag: diag)
                     }

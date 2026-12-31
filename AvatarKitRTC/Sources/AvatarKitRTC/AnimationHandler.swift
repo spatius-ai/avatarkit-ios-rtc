@@ -13,6 +13,7 @@ import Foundation
 /// a newer frame. Rendering inside the slot keeps order and timing where the
 /// scheduler can see them. Mirrors web's synchronous `AvatarRenderer`.
 @MainActor protocol AvatarRendererAdapter: AnyObject {
+    var needsRoundHistory: Bool { get }
     func renderFromProtobuf(_ data: Data)
     func renderFrame(_ frame: Frame?, startIdle: Bool)
     func generateTransitionToFrame(_ data: Data, frameCount: Int) -> [Frame]
@@ -22,6 +23,7 @@ import Foundation
 }
 
 extension AvatarRendererAdapter {
+    var needsRoundHistory: Bool { true }
     func addSpeakingRound(_ frames: [Data]) {}
 }
 
@@ -188,12 +190,6 @@ public struct AnimationSessionSummary: Sendable {
     /// Payload of the booked end transition's packet, held so the tail check
     /// runs against the frame that actually ended up on screen.
     private var pendingEndTransitionTail: Data?
-    /// Playback slots still owed to the queued frames before the end transition
-    /// may take over — the jitter buffer's initial fill, repaid at the end of
-    /// the round. Counted down one slot per tick.
-    private var endTransitionSlotsOwed = 0
-
-    // Guards against race conditions during async transition generation
     private var isGeneratingStartTransition = false
     private var isGeneratingEndTransition = false
 
@@ -220,7 +216,7 @@ public struct AnimationSessionSummary: Sendable {
     private var bufferState: BufferState = .direct
     private var frameBuffer: [Int: BufferedFrame] = [:]
     private var bufferNextSeq: Int = -1
-    private static let bufferMaxSize = 4
+    private static let bufferMaxSize = 512
     private static let bufferInitialFill = 2
 
     /// The single playback clock. Transition frames and buffered stream frames
@@ -286,7 +282,8 @@ public struct AnimationSessionSummary: Sendable {
     private var conversationLost = 0
     private var conversationRecovered = 0
     private var conversationDropped = 0
-    private var conversationFpsReadings: [Int] = []
+    private var firstSpeechMs: TimeInterval?
+    private var lastSpeechMs: TimeInterval = 0
     private var conversationStartTime: TimeInterval = 0
     private var conversationJitterStats = JitterStatsCounters()
 
@@ -307,7 +304,29 @@ public struct AnimationSessionSummary: Sendable {
     // MARK: - Public hooks (called by AvatarPlayer)
 
     /// Handle a streaming animation frame.
+    private var currentRequest: String?
+    func controlRequest(_ request: String) {
+        guard currentRequest != request else { return }
+        if isInSession {
+            startIdle()
+            stopTransition()
+            resetTracking()
+        }
+        currentRequest = request
+    }
+
+    private func beginRequest(_ data: Data) {
+        guard let request = SpectrumIdle.motionRequest(data), currentRequest != request else { return }
+        if currentRequest != nil && isInSession {
+            finishRound()
+            stopTransition()
+            resetTracking()
+        }
+        currentRequest = request
+    }
+
     func handleAnimationData(_ protobufData: Data, frameSeq: Int?, isRecovered: Bool) {
+        beginRequest(protobufData)
         // A start transition is the run-up into this very stream: cutting it
         // short the instant the first frame lands is what kept it from ever
         // finishing — the frames arrive well before it has played out, so it
@@ -341,7 +360,7 @@ public struct AnimationSessionSummary: Sendable {
         // Ensure session-level watchdog/stats are running even if transition packet was lost.
         ensureSessionActive(frameSeq: frameSeq)
         let roundKey = frameSeq ?? animationFrameCount
-        if roundFrames[roundKey] == nil { roundFrames[roundKey] = protobufData }
+        if renderer.needsRoundHistory, roundFrames[roundKey] == nil { roundFrames[roundKey] = protobufData }
 
         // Kept trying until one is found rather than only inspecting the first
         // packet: the round may open with frames the server stamped nothing on,
@@ -383,7 +402,9 @@ public struct AnimationSessionSummary: Sendable {
         renderer.renderFromProtobuf(protobufData)
         logRenderedFrame(source: "direct", seq: frameSeq, isRecovered: isRecovered)
 
-        playbackFrameTimestamps.append(nowMs())
+        lastSpeechMs = nowMs()
+        if firstSpeechMs == nil { firstSpeechMs = lastSpeechMs }
+        playbackFrameTimestamps.append(lastSpeechMs)
         playbackFrameCount += 1
         if let seq = frameSeq {
             if playbackExpectedSeq >= 0 && seq > playbackExpectedSeq {
@@ -395,6 +416,7 @@ public struct AnimationSessionSummary: Sendable {
 
     /// Handle the idle-to-speaking transition packet.
     func handleTransitionData(_ protobufData: Data, frameCount: Int?) {
+        beginRequest(protobufData)
         logger.info("Start transition packet received bytes=\(protobufData.count), requestedFrames=\(frameCount ?? config.transitionStartFrameCount), hasHandledStart=\(hasHandledTransitionStart), isInSession=\(isInSession), isPlayingTransition=\(isPlayingTransition), isGeneratingStart=\(isGeneratingStartTransition), lastRenderedSeq=\(lastRenderedFrameSeq), bufferState=\(bufferStateName), buffered=\(frameBuffer.count)")
 
         // A start-transition packet that arrives while we're still playing the
@@ -486,29 +508,9 @@ public struct AnimationSessionSummary: Sendable {
         hasHandledTransitionEnd = true
         conversationQuality.endReason = .transition
 
-        // The jitter buffer's initial fill is a debt that has to be repaid here.
-        //
-        // Playback holds the first arriving frame back until bufferInitialFill
-        // frames are queued, so every frame goes on screen that much later than
-        // the server sent it — the driving service knows this and delays the
-        // audio to match. What it does not do is delay this packet: it is sent
-        // as soon as the last animation frame goes out, as if playback were
-        // already finished. It is not; the frames covering that initial fill
-        // are still queued, and their audio is still playing. Cutting to the
-        // end transition here would take the picture into idle while the round
-        // is still being spoken.
-        //
-        // So let the clock run out the debt first — the same count the opening
-        // transition was extended by, for the same reason — and only then hand
-        // over.
-        let owed = Self.bufferInitialFill - 1
         pendingEndTransitionFrames = frameCount ?? config.transitionEndFrameCount
         pendingEndTransitionTail = protobufData
-        endTransitionSlotsOwed = owed
-
-        // Nothing is pacing playback (the buffer starved, or it never filled),
-        // so no future slot is coming to run the debt down — hand over now.
-        if owed <= 0 || playbackTask == nil {
+        if playbackTask == nil {
             beginEndTransition()
         }
     }
@@ -520,7 +522,6 @@ public struct AnimationSessionSummary: Sendable {
             return
         }
         pendingEndTransitionFrames = nil
-        endTransitionSlotsOwed = 0
 
         // The debt has been repaid, so whatever is on screen now is the round's
         // last spoken frame. Comparing the packet against it says whether the
@@ -536,12 +537,13 @@ public struct AnimationSessionSummary: Sendable {
         // Drop the leftovers so they cannot interleave with the transition.
         flushBuffer()
 
-        conversationQuality.endTransitionExpected = frames
         logger.info("Generating \(frames) transition frames to idle")
         isGeneratingEndTransition = true
 
         submitSpeakingRound()
         let transitionFrames = renderer.generateTransitionToIdle(frameCount: frames)
+        // A ready Film renderer owns the idle blend and returns no RTC tail.
+        conversationQuality.endTransitionExpected = transitionFrames.isEmpty && renderer.isReady() ? 0 : frames
         logger.info("Generated \(transitionFrames.count) transition frames")
         isPlayingTransition = true
         isTransitioningToIdle = true
@@ -588,6 +590,7 @@ public struct AnimationSessionSummary: Sendable {
 
     /// Reset session-level frame tracking (called at session boundaries).
     func resetTracking() {
+        reportPlaybackStats()
         lastRenderedFrameSeq = -1
         renderedFrameCount = 0
         animationFrameCount = 0
@@ -598,8 +601,17 @@ public struct AnimationSessionSummary: Sendable {
         logger.info("Frame tracking reset")
     }
 
-    var isInTransition: Bool {
-        isPlayingTransition || isGeneratingStartTransition || isGeneratingEndTransition
+    // Idle can arrive while the last speech frames are still queued.
+    func deferIdlePacket() -> Bool {
+        if pendingEndTransitionFrames != nil || isGeneratingEndTransition || isTransitioningToIdle { return true }
+        if !frameBuffer.isEmpty && isInSession {
+            hasHandledTransitionEnd = true
+            conversationQuality.endReason = .idlePacket
+            pendingEndTransitionFrames = config.transitionEndFrameCount
+            if playbackTask == nil { startPlaybackClock() }
+            return true
+        }
+        return isPlayingTransition || isGeneratingStartTransition
     }
 
     func stopTransition() {
@@ -614,7 +626,6 @@ public struct AnimationSessionSummary: Sendable {
         transitionFrameIndex = 0
         pendingEndTransitionFrames = nil
         pendingEndTransitionTail = nil
-        endTransitionSlotsOwed = 0
         flushBuffer()
     }
 
@@ -641,6 +652,7 @@ public struct AnimationSessionSummary: Sendable {
     }
 
     func dispose() {
+        currentRequest = nil
         if isInSession { finishRound(disconnecting: true) } else { submitSpeakingRound() }
         stopTransition()
         stopWatchdog()
@@ -667,6 +679,8 @@ public struct AnimationSessionSummary: Sendable {
 
     private func ensureSessionActive(frameSeq: Int?) {
         if isInSession { return }
+        // A new round may begin with content alone when its opening cue was lost.
+        hasHandledTransitionEnd = false
         isInSession = true
         lastFrameReceivedTime = nowMs()
         hasReportedStall = false
@@ -734,10 +748,6 @@ public struct AnimationSessionSummary: Sendable {
     }
 
     private func reportPlaybackStats() {
-        if isPlayingTransition {
-            resetPlaybackStats()
-            return
-        }
         if playbackFrameCount == 0 { return }
 
         // Frames per second over the window's *actual* span, not per tick. The
@@ -772,7 +782,6 @@ public struct AnimationSessionSummary: Sendable {
 
         conversationFrameCount += playbackFrameCount
         conversationLost += playbackGapCount
-        conversationFpsReadings.append(fps)
 
         playbackFrameCount = 0
         playbackFrameTimestamps = []
@@ -780,13 +789,17 @@ public struct AnimationSessionSummary: Sendable {
     }
 
     private func reportConversationStats() {
+        // Drain the partial sampling window before publishing short replies.
+        reportPlaybackStats()
         let hasPlaybackFrames = conversationFrameCount > 0
         let hasJitterStats = jitterStatsAnyNonZero(conversationJitterStats)
         if !hasPlaybackFrames && !hasJitterStats { return }
 
         let durationMs = conversationStartTime > 0 ? Int(nowMs() - conversationStartTime) : 0
-        let avgFps: Int = conversationFpsReadings.isEmpty ? 0 :
-            Int((Double(conversationFpsReadings.reduce(0, +)) / Double(conversationFpsReadings.count)).rounded())
+        let avgFps = firstSpeechMs.map {
+            let duration = max(0, lastSpeechMs - $0) + Self.frameIntervalMs
+            return Int((Double(conversationFrameCount) * 1000 / duration).rounded())
+        } ?? 0
         let totalExpected = conversationFrameCount + conversationLost
         let lossRate: Double = totalExpected > 0 ?
             Double((Double(conversationLost) / Double(totalExpected) * 100 * 10).rounded()) / 10 : 0
@@ -883,7 +896,7 @@ public struct AnimationSessionSummary: Sendable {
         cumulativeLost += conversationLost
         cumulativeRecovered += conversationRecovered
         cumulativeDropped += conversationDropped
-        cumulativeFpsReadings.append(contentsOf: conversationFpsReadings)
+        if hasPlaybackFrames { cumulativeFpsReadings.append(avgFps) }
         mergeJitterStats(into: &cumulativeJitterStats, from: conversationJitterStats)
 
         conversationFrameCount = 0
@@ -891,7 +904,7 @@ public struct AnimationSessionSummary: Sendable {
         conversationRecovered = 0
         conversationDropped = 0
         conversationSkipped = 0
-        conversationFpsReadings = []
+        firstSpeechMs = nil
         conversationStartTime = 0
         conversationJitterStats = JitterStatsCounters()
         conversationQuality = QualityStats()
@@ -1104,8 +1117,8 @@ public struct AnimationSessionSummary: Sendable {
         frameBuffer[seq] = BufferedFrame(protobufData: protobufData, seq: seq, receivedAt: nowMs(), isRecovered: isRecovered)
 
         if frameBuffer.count > Self.bufferMaxSize {
-            let oldestSeq = frameBuffer.keys.min() ?? 0
-            frameBuffer.removeValue(forKey: oldestSeq)
+            let furthestSeq = frameBuffer.keys.max() ?? 0
+            frameBuffer.removeValue(forKey: furthestSeq)
             conversationJitterStats.jitterDropOverflow += 1
             conversationDropped += 1
             // This used to emit one rtc_jitter_buffer_overflow per frame. What a
@@ -1118,16 +1131,14 @@ public struct AnimationSessionSummary: Sendable {
 
         switch bufferState {
         case .direct:
+            // Keep the sequence origin open until playback. Never extend an existing opening.
             setBufferState(.filling)
-            if bufferNextSeq < 0 { bufferNextSeq = seq }
-            logger.info("Jitter buffer: filling (first frame seq=\(seq))")
-            if hasFilledEnoughToStart(latestSeq: seq) {
-                startBufferDrain()
+            if playbackTask == nil && !isPlayingTransition {
+                playbackGridSlot = nowMs() + Self.frameIntervalMs
+                scheduleTick(afterMs: Self.frameIntervalMs)
             }
         case .filling:
-            if hasFilledEnoughToStart(latestSeq: seq) {
-                startBufferDrain()
-            }
+            break
         case .starved:
             startBufferDrain()
         case .draining:
@@ -1154,29 +1165,9 @@ public struct AnimationSessionSummary: Sendable {
                 stopPlaybackClock()
                 // The frame fills the slot it was already due at, so the grid
                 // advances exactly as it would have on the tick this replaces.
-                scheduleNextSlot(rendered: drainBufferFrame())
+                playbackTick()
             }
         }
-    }
-
-    /// Whether enough of the round has arrived to start draining.
-    ///
-    /// The measure is how far the *server* has got, not how many frames happen
-    /// to be in hand: sequence numbers start at 0 and advance one per frame
-    /// interval, so seq N having been sent means N intervals of this round have
-    /// already elapsed — and the audio, which the driving service paces to
-    /// match, is that far in too.
-    ///
-    /// Counting frames instead (`count >= bufferInitialFill`) gives the same
-    /// answer whenever nothing is lost, but not otherwise. If seq 0 and 1 are
-    /// both dropped and seq 2 is the first to land, the buffer holds one frame
-    /// and the old check waited for seq 3 — spending another interval filling
-    /// up while the audio was already two intervals ahead. The picture then
-    /// trails the sound for the rest of the round, since the drain grid never
-    /// catches up. Filling a buffer is worth an interval only when there is
-    /// time to spare, which is exactly what a lossy start does not have.
-    private func hasFilledEnoughToStart(latestSeq: Int) -> Bool {
-        latestSeq >= Self.bufferInitialFill - 1
     }
 
     private func dropStaleBufferedFrames() {
@@ -1239,7 +1230,7 @@ public struct AnimationSessionSummary: Sendable {
             }
             let nextFrame = frameBuffer[nextSeq]!
             let waitTime = nowMs() - nextFrame.receivedAt
-            if waitTime > Double(config.maxBufferDelayMs) {
+            if lastRenderedFrameSeq < 0 || waitTime > Double(config.maxBufferDelayMs) {
                 let gap = max(0, nextSeq - bufferNextSeq)
                 if gap > 0 {
                     conversationQuality.skipped.append(
@@ -1339,24 +1330,16 @@ public struct AnimationSessionSummary: Sendable {
     private func playbackTick() {
         playbackTask = nil
 
+        if bufferState == .filling {
+            setBufferState(.draining)
+            bufferNextSeq = 0
+        }
         let rendered = isPlayingTransition ? playTransitionFrame() : drainBufferFrame()
 
-        // A booked end transition waits out the slots still owed to the queued
-        // frames (the jitter buffer's initial fill) before taking over. Only a
-        // slot that actually put a frame on screen counts against the debt: an
-        // empty one repaid nothing, and letting it count would hand over early
-        // — exactly the cut-short ending the debt exists to prevent.
-        if pendingEndTransitionFrames != nil {
-            if rendered { endTransitionSlotsOwed -= 1 }
-            // A slot that rendered nothing while still draining is waiting on a
-            // frame that has not arrived yet — it is coming, so keep waiting.
-            // Only a starved buffer means nothing more will come: the round has
-            // ended, so the debt cannot be repaid.
-            let nothingLeftToPlay = bufferState != .draining
-            if endTransitionSlotsOwed <= 0 || nothingLeftToPlay {
-                beginEndTransition()
-                return
-            }
+        // An end cue can arrive during the opening or while speech is queued.
+        if pendingEndTransitionFrames != nil && frameBuffer.isEmpty {
+            beginEndTransition()
+            return
         }
 
         scheduleNextSlot(rendered: rendered)
@@ -1407,7 +1390,9 @@ public struct AnimationSessionSummary: Sendable {
         if frame.isRecovered { conversationRecovered += 1 }
         logRenderedFrame(source: "buffer", seq: frame.seq, isRecovered: frame.isRecovered)
 
-        playbackFrameTimestamps.append(nowMs())
+        lastSpeechMs = nowMs()
+        if firstSpeechMs == nil { firstSpeechMs = lastSpeechMs }
+        playbackFrameTimestamps.append(lastSpeechMs)
         playbackFrameCount += 1
     }
 

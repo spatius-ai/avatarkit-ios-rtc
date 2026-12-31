@@ -512,7 +512,11 @@ public enum AvatarPlayerEvent: Sendable {
                 self.hasActiveAnimationSession = false
                 self.isTrackingPrimed = false
                 // Local teardown owns the last frame and the idle notification.
-                if !self.isTearingDown { self.animationHandler.startIdle() }
+                if !self.isTearingDown {
+                    self.avatarView.controller.applyRtcConversation(owner: self.driverOwner, event: 0, label: "", strength: 0)
+                    self.animationHandler.stopTransition()
+                    self.animationHandler.startIdle()
+                }
                 self.emit(.disconnected)
             case .error(let msg):
                 Telemetry.event("rtc_error", level: .error, [
@@ -556,12 +560,18 @@ public enum AvatarPlayerEvent: Sendable {
         animationHandler.handleTransitionToIdle(data, frameCount: count)
     }
 
+    fileprivate func handleConversation(_ update: Conversation) {
+        guard isCurrentDriver, !isTearingDown else { return }
+        animationHandler.controlRequest(update.request)
+        guard isCurrentDriver, !isTearingDown else { return }
+        avatarView.controller.applyRtcConversation(owner: driverOwner, event: Int32(update.event),
+                                                   label: update.label, strength: update.strength)
+    }
+
     fileprivate func handleIdleStart() {
         guard isCurrentDriver, !isTearingDown else { return }
         // Idle packets can race with start-transition packets.
-        if animationHandler.isInTransition {
-            hasActiveAnimationSession = false
-            isTrackingPrimed = false
+        if animationHandler.deferIdlePacket() {
             logger.info("Deferring idleStart while transition is active")
             return
         }
@@ -783,6 +793,7 @@ public enum AvatarPlayerError: LocalizedError {
 /// Bridges AnimationHandler.AvatarRendererAdapter to AvatarKit.AvatarView.
 @MainActor private final class ViewRendererAdapter: AvatarRendererAdapter {
     private weak var view: AvatarView?
+    var needsRoundHistory: Bool { view?.controller.needsRtcRoundHistory == true }
     private let generation: UInt64
     private let owner: UUID
     private var active: Bool { view?.controller.drivingModeGeneration == generation && view?.controller.drivingServiceMode == .rtc && view?.controller.drivingModeOwner == owner }
@@ -836,7 +847,11 @@ public enum AvatarPlayerError: LocalizedError {
 
 /// Bridges AnimationTrackCallbacks (provider-facing protocol) back to the
 /// AvatarPlayer's fileprivate handlers.
-@MainActor private final class AnimationCallbacksBridge: AnimationTrackCallbacks {
+@MainActor private final class AnimationCallbacksBridge: AnimationTrackCallbacks, ConversationReceiver {
+    func onConversation(_ update: Conversation) {
+        player?.handleConversation(update)
+    }
+
     private weak var player: AvatarPlayer?
 
     init(player: AvatarPlayer) {

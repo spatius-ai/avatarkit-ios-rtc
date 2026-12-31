@@ -1,5 +1,5 @@
 import XCTest
-import AvatarKitRTC
+@testable import AvatarKitRTC
 @testable import AvatarKitTRTC
 import TXLiteAVSDK_TRTC
 
@@ -79,6 +79,46 @@ import TXLiteAVSDK_TRTC
         XCTAssertNil(bridge)
     }
 
+    func testSpectrumSEI() async throws {
+        let provider = TRTCProvider()
+        let callbacks = Frames()
+        var announcements = [Data]()
+        provider.installCallbacks(callbacks) { announcements.append($0); return true }
+        let delegate = TRTCRoom(provider: provider, publisherId: "avatar")
+        defer {
+            delegate.cloud.removeDelegate(delegate)
+            TRTCCloud.sharedInstance().destroySubCloud(delegate.cloud)
+        }
+        let packet = try XCTUnwrap(Data(base64Encoded: "CkAAAAB4nGNnYGDgYDV6wSrEnJiUrHSDlesqqxUHA0ODHQODg73TCVaGUTAKhgHQYkssSyxJLDr7WeI/EAD/AP8hlw9jU1AB"))
+        delegate.onRecvSEIMsg("avatar", message: packet.dropLast())
+        delegate.onRecvSEIMsg("avatar", message: packet.dropLast() + Data([2]))
+        var bad = packet
+        bad[7] ^= 1
+        delegate.onRecvSEIMsg("avatar", message: bad)
+        delegate.onRecvSEIMsg("avatar", message: packet)
+        XCTAssertEqual(announcements, [Data("spatius.rx_protocols:1".utf8)])
+        XCTAssertEqual(callbacks.sequences, [7])
+        XCTAssertEqual(callbacks.payloads.first?.count, 756)
+        XCTAssertEqual(callbacks.payloads.first?.first, 8)
+        let next = try XCTUnwrap(Data(base64Encoded: "CkAAAAB4nGNgYGDgYDV6wSrEXFFZpXSDlesqqxUHA0ODHQODg73TCVaGUTAKhgHQYkssSyxJLDr7WeI/EAD/AP/Waw+hU1AB"))
+        delegate.onRecvSEIMsg("avatar", message: next)
+        delegate.onRecvSEIMsg("avatar", message: packet)
+        XCTAssertEqual(callbacks.sequences, [7,0])
+        for encoded in ["iBMAAAB4nBNglGKuqKxSYgD/AP8HVwG8U1AB", "iBMAAAB4nBNglGKuqKxSYgD/AP8HVwG8U1AB", "iCkAAAB4nBNglmKuqKyykuLi4mIuTkwRZWBosOPi4WLNSCwoqATyHOwBd/oG91NQAQ==", "iBMAAAB4nBNgkmKuqKwyYgD/AP8HfwHNU1AB", "iBMAAAB4nBNgkWJOTEpWYgD/AP8GWwF6U1AB"] {
+            delegate.onRecvSEIMsg("avatar", message: try XCTUnwrap(Data(base64Encoded: encoded)))
+        }
+        XCTAssertEqual(callbacks.updates.map { $0.event }, [4, 7])
+        XCTAssertEqual(callbacks.updates.last?.label, "happy")
+        XCTAssertEqual(callbacks.updates.last?.strength, 0.75)
+        XCTAssertEqual(callbacks.sequences, [7,0])
+        await provider.unsubscribeAnimationTrack()
+        let rejected = Frames()
+        await provider.subscribeAnimationTrack(rejected)
+        delegate.onRecvSEIMsg("avatar", message: packet)
+        XCTAssertTrue(rejected.sequences.isEmpty)
+        await provider.unsubscribeAnimationTrack()
+    }
+
     func testOnlyCompletePublisherPacketsReachThePlayer() async {
         let provider = TRTCProvider()
         let callbacks = Frames()
@@ -106,7 +146,9 @@ import TXLiteAVSDK_TRTC
     }
 }
 
-@MainActor private final class Frames: AnimationTrackCallbacks {
+@MainActor private final class Frames: AnimationTrackCallbacks, ConversationReceiver {
+    var updates: [Conversation] = []
+    func onConversation(_ update: Conversation) { updates.append(update) }
     var payloads: [Data] = []
     var sequences: [Int?] = []
     func onAnimationData(_ protobufData: Data, metadata: AnimationFrameMetadata) {

@@ -66,12 +66,12 @@ library constant is internal); the script covers it too.
 | Channel | Declaration |
 |---|---|
 | SPM | `.package(url: …avatarkit-ios-release.git, from: "<minimum>")` (`Package.swift:15-17`) |
-| CocoaPods | `spec.dependency "SpatiusAvatarKit", ">= <minimum>", "< 2.0.0"` (`AvatarKitRTC.podspec:48-51`) |
+| CocoaPods | `spec.dependency "SpatiusAvatarKit", ">= <minimum>", "< 3.0.0"` (`AvatarKitRTC.podspec:48-51`) |
 
 The main SDK is published to CocoaPods as `SpatiusAvatarKit` (`AvatarKit` was
 taken); its module name is still `AvatarKit`.
 
-Both channels accept main SDK versions `>= 1.3.12-beta.1` and `< 2.0.0`. Apps can
+Both channels accept main SDK versions `>= 2.0.0` and `< 3.0.0`. Apps can
 upgrade compatible main SDK releases independently. Raise the minimum only when
 the RTC adapter starts requiring a newer API. Verify both the minimum and the
 selected current version when changing this range, and keep the release checks
@@ -337,7 +337,7 @@ Validation clones the tag (the podspecs' `:git` source), so on iOS the tag is pu
 git commit -m "release: v<version>"
 git tag v<version>
 # 5. Push the branch and the tag (validation fails immediately without the tag)
-git push origin main && git push origin v<version>
+git push --atomic origin HEAD:refs/heads/release/ng refs/tags/v<version>
 # 6. scripts/check-release.sh pre   — everything PASS
 # 7. Write the execution summary (§6.1), then STOP at the human gate
 # 8. After explicit confirmation — bridge first, then the main pod

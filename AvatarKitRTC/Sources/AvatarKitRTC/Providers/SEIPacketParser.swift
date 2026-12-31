@@ -37,6 +37,9 @@ import Compression
     private weak var callbacks: AnimationTrackCallbacks?
 
     // Session tracking
+    private var lastRevision: UInt64?
+    private var activeRequest: String?
+    private var retiredRequests = Set<String>()
     private var lastWasIdle = true
     private var isInStartTransition = false
     private var isInEndTransition = false
@@ -49,7 +52,6 @@ import Compression
     private var didLogFirstAnimationFrame = false
     private var didLogFirstTransition = false
     private var didLogFirstIdle = false
-    private var inflateFailCount = 0
 
     // Stream stats
     private var totalFrameCount = 0
@@ -61,15 +63,32 @@ import Compression
 
     public init() {}
 
+    private var handshake: SpectrumHandshake?
+
+    public func subscribed() { handshake?.subscribed() }
+
     public func attach(_ callbacks: AnimationTrackCallbacks) {
+        attach(callbacks, send: { _ in false }, error: { [weak self] reason in self?.logger.warn(reason) })
+    }
+
+    public func attach(_ callbacks: AnimationTrackCallbacks, send: @escaping (Data) -> Bool,
+                       error: @escaping (String) -> Void) {
+        detach()
+        handshake = SpectrumHandshake(send: send, error: error)
         self.callbacks = callbacks
         lastStatsTime = Date().timeIntervalSince1970
         startStatsTimer()
     }
 
     public func detach() {
+        handshake?.close()
+        handshake = nil
+        lastRevision = nil
+        activeRequest = nil
+        retiredRequests.removeAll()
         statsTask?.cancel()
         statsTask = nil
+        lastPacketCaptureTimeMs = 0
         callbacks = nil
         lastWasIdle = true
         isInStartTransition = false
@@ -86,6 +105,7 @@ import Compression
     ///   when unavailable, which disables that check rather than misapplying it.
     public func handleSEIPayload(_ payload: Data, captureTimeMs: Int64 = 0) {
         guard let callbacks else { return }
+        subscribed()
         totalFrameCount += 1
         intervalFrameCount += 1
 
@@ -104,7 +124,13 @@ import Compression
         }
 
         let isIdle = (flags & Flag.idle) != 0
-        if isIdle || msgLen == 0 {
+        if isIdle && msgLen > 0 {
+            if captureTimeMs > 0 && captureTimeMs < lastPacketCaptureTimeMs { return }
+            guard let info = try? SpectrumIdle.read(payload, size: Int(msgLen)),
+                  handshake?.accept(info) == true else { return }
+        }
+        if msgLen == 0 && (!isIdle || handshake?.allowLegacy() != true) { return }
+        if isIdle {
             if !didLogFirstIdle {
                 didLogFirstIdle = true
                 logger.info("First idle packet flags=0x\(String(format: "%02x", flags)) msgLen=\(msgLen)")
@@ -136,61 +162,61 @@ import Compression
             return
         }
 
-        // Tracked from non-idle packets only, so a late idle cannot advance the
-        // reference it is checked against.
-        if captureTimeMs > 0 {
-            lastPacketCaptureTimeMs = captureTimeMs
-        }
-
-        // Take all bytes after the 5-byte header. Server may zero-pad, but msgLen
-        // is the authoritative length of the (possibly compressed) payload.
-        let payloadStart = payload.startIndex + Self.headerSize
-        let rawSlice = Data(payload[payloadStart..<payload.endIndex])
-        // Server escapes zero/FF bytes to avoid H.264 emulation-prevention
-        // interactions: 00 FF -> 00, FF FF -> FF. Reverse before decompress.
-        // Must match web SEIExtractor.unescapeZeroBytes().
-        let raw = unescapeZeroBytes(rawSlice)
-
-        let body: Data
-        if (flags & Flag.gzipped) != 0 {
-            guard let decompressed = inflateZlib(raw) else {
-                inflateFailCount += 1
-                if inflateFailCount <= 3 || inflateFailCount % 30 == 0 {
-                    let head = raw.prefix(8).map { String(format: "%02x", $0) }.joined(separator: " ")
-                    logger.error("Zlib inflate failed #\(inflateFailCount) (payload=\(raw.count) bytes, head=\(head))")
-                }
-                return
-            }
-            body = decompressed
-        } else {
-            body = raw
-        }
-
         let isTransition = (flags & Flag.transition) != 0
         let isTransitionEnd = (flags & Flag.transitionEnd) != 0
         let isStart = (flags & Flag.start) != 0
         let isEnd = (flags & Flag.end) != 0
 
-        // Transition packets carry the target frame directly (no frameSeq prefix).
-        var frameSeq: Int? = nil
+        guard Int(msgLen) <= payload.count - Self.headerSize, (flags & 0xc0 == 0 || flags == 0x88) else { return }
+        let end = Self.headerSize + Int(msgLen)
+        let frameSeq: Int?
         let protobufData: Data
-        if isTransition || isTransitionEnd {
-            protobufData = body
-        } else {
-            guard body.count >= Self.frameSeqSize else {
-                logger.warn("Animation payload too short for frame sequence: \(body.count)")
+        let marked = payload.dropFirst(end).contains(where: { $0 != 0 })
+        if !marked && flags & 128 != 0 { return }
+        if marked {
+            guard let packet = SpectrumPacket(payload, encoding: .zlib, padded: true, escaped: true) else { return }
+            guard handshake?.accept(SpectrumIdle(selected: true)) == true else { return }
+            frameSeq = packet.sequence.map { Int($0) }
+            protobufData = packet.message
+            let update: Conversation?
+            if flags == 0x88 {
+                guard let parsed = try? SpectrumIdle.conversation(protobufData) else { return }
+                update = parsed
+            } else { update = nil }
+            if let request = update?.request ?? SpectrumIdle.motionRequest(protobufData), request != activeRequest {
+                guard !retiredRequests.contains(request) else { return }
+                if let activeRequest { retiredRequests.insert(activeRequest) }
+                activeRequest = request
+                lastRevision = nil
+                lastWasIdle = true
+                isInStartTransition = false
+                isInEndTransition = false
+            }
+            if let update {
+                if let lastRevision, update.revision <= lastRevision { return }
+                lastRevision = update.revision
+                (callbacks as? ConversationReceiver)?.onConversation(update)
                 return
             }
-            frameSeq = Int(readUInt32LE(body, offset: 0))
-            protobufData = Data(body[(body.startIndex + Self.frameSeqSize)...])
+        } else {
+            let raw = unescapeZeroBytes(Data(payload.dropFirst(Self.headerSize).prefix(Int(msgLen))))
+            guard let body = (flags & Flag.gzipped) != 0 ? inflateZlib(raw) : raw else { return }
+            if isTransition || isTransitionEnd {
+                frameSeq = nil
+                protobufData = body
+            } else {
+                guard body.count > Self.frameSeqSize else { return }
+                frameSeq = Int(readUInt32LE(body, offset: 0))
+                protobufData = Data(body.dropFirst(Self.frameSeqSize))
+            }
         }
-
-        // Dispatch — keep state-machine semantics identical to web SEIExtractor.
+        guard !protobufData.isEmpty, marked || handshake?.allowLegacy() == true else { return }
+        lastPacketCaptureTimeMs = max(lastPacketCaptureTimeMs, captureTimeMs)
 
         if isTransition {
             if !didLogFirstTransition {
                 didLogFirstTransition = true
-                logger.info("First transition frame body=\(body.count) protobuf=\(protobufData.count)")
+                logger.info("First transition frame protobuf=\(protobufData.count)")
             }
             if !isInStartTransition {
                 isInStartTransition = true
@@ -235,7 +261,7 @@ import Compression
         )
         if !didLogFirstAnimationFrame {
             didLogFirstAnimationFrame = true
-            logger.info("First animation frame seq=\(frameSeq.map(String.init) ?? "nil") body=\(body.count) protobuf=\(protobufData.count)")
+            logger.info("First animation frame seq=\(frameSeq.map(String.init) ?? "nil") protobuf=\(protobufData.count)")
         }
         callbacks.onAnimationData(protobufData, metadata: meta)
 
@@ -325,7 +351,7 @@ import Compression
 
     private func inflateRawDeflate(_ data: Data) -> Data? {
         let capacityMultiplier = 16
-        var dstSize = max(64, data.count * capacityMultiplier)
+        var dstSize = min(65537, max(64, data.count * capacityMultiplier))
         for _ in 0..<4 {
             var out = Data(count: dstSize)
             let written = out.withUnsafeMutableBytes { (outBuf: UnsafeMutableRawBufferPointer) -> Int in
@@ -341,7 +367,8 @@ import Compression
             }
             if written == dstSize {
                 // Possibly truncated — grow and retry.
-                dstSize *= 4
+                if dstSize == 65537 { return nil }
+                dstSize = min(65537, dstSize * 4)
                 continue
             }
             return nil

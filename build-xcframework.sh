@@ -111,6 +111,7 @@ build() {   # $1 = scheme, $2 = sdk, $3 = destination, $4 = derivedData
       -sdk "$2" -destination "$3" -configuration Release \
       ARCHS=arm64 EXCLUDED_ARCHS=x86_64 \
       BUILD_LIBRARY_FOR_DISTRIBUTION=YES CODE_SIGNING_ALLOWED=NO \
+      GCC_GENERATE_DEBUGGING_SYMBOLS=NO DEBUG_INFORMATION_FORMAT= SWIFT_SERIALIZE_DEBUGGING_OPTIONS=NO \
       -derivedDataPath "$4" >/dev/null )
 }
 
@@ -127,6 +128,8 @@ for module in "${MODULES[@]}"; do
   echo "==> Packaging $module.xcframework"
   xcodebuild -create-xcframework -framework "$dev" -framework "$sim" \
     -output "$OUT/$module.xcframework" >/dev/null
+  # SourceKit indexes include absolute paths and are not needed to import a module.
+  find "$OUT/$module.xcframework" -name '*.swiftsourceinfo' -type f -delete
   cp "$ROOT/LICENSE" "$OUT/$module.xcframework/LICENSE"
 done
 
@@ -134,8 +137,9 @@ done
 cat > "$OUT/DEPENDENCIES.txt" <<TXT
 AvatarKitRTC $VERSION — offline XCFrameworks (AvatarKitRTC + AvatarKitAgoraBridge)
 
+Agora only. For TRTC, use SwiftPM or CocoaPods.
 Static frameworks; nothing third-party is embedded. The app must also link:
-  - AvatarKit (main SDK) $AVATARKIT_VERSION (CocoaPods: SpatiusAvatarKit $AVATARKIT_VERSION)
+  - AvatarKit (main SDK) $AVATARKIT_VERSION, < 3.0.0 (CocoaPods: SpatiusAvatarKit)
   - Agora: $AGORA_POD $AGORA_VERSION — exactly this pod and version
   - SwiftProtobuf $PROTOBUF_VERSION
 iOS 16.0+, arm64 device and arm64 simulator.
@@ -143,6 +147,14 @@ TXT
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
 ZIP="$OUT/AvatarKitRTC-$VERSION-xcframeworks.zip"
 ( cd "$OUT" && zip -qry "$(basename "$ZIP")" AvatarKitAgoraBridge.xcframework AvatarKitRTC.xcframework DEPENDENCIES.txt LICENSE )
+
+python3 - "$ZIP" <<'PYZIP'
+import re, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as bundle:
+    for member in bundle.namelist():
+        if re.search(rb'/(?:Users|private/var/folders|var/folders|tmp)/', bundle.read(member)):
+            sys.exit("Local build path found in " + member)
+PYZIP
 
 echo "==> Done. Output in $OUT:"
 ls -d "$OUT"/*.xcframework "$ZIP"

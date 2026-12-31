@@ -12,7 +12,7 @@ How this SDK works **right now**. Rewritten in place when the code changes.
 Aligning these files with code fact is a hard release gate
 ([`release-process.md`](release-process.md) §5).
 
-**Verification stamp (v1.2.2-beta.1, 2026-12-18).** Reviewed view ownership, disconnect timing, TRTC and telemetry. Both package managers require AvatarKit 1.3.12-beta.1 or later within 1.x for the per-view driving APIs.
+**Verification stamp (v2.0.0, 2027-01-01).** Reviewed view ownership, disconnect timing, TRTC and telemetry. Both package managers require AvatarKit 2.0.0 or later within 2.x for the per-view driving APIs.
 
 | File | Purpose |
 |------|---------|

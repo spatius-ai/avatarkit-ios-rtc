@@ -90,10 +90,33 @@ enum H264SEIExtractor {
 
     // MARK: - SEI parsing
 
+    // Agora Web can prefix an AVC frame with 4e 01 65 and count the
+    // escaped bytes. Only accept one complete, marked Spectrum message.
+    private static func agoraSpectrum(_ nalu: Data) -> Data? {
+        let prefix = nalu.starts(with: [0x4e, 1, 101]) ? 3 : 2
+        guard prefix == 3 || nalu.starts(with: [6, 101]) else { return nil }
+        var body = nalu.dropFirst(prefix)
+        var length = 0
+        while let byte = body.popFirst() {
+            length += Int(byte)
+            if byte != 255 { break }
+        }
+        if prefix == 3 {
+            guard body.last == 0x80 else { return nil }
+            body = body.dropLast()
+        }
+        guard length == body.count, length > 8, body.suffix(3).elementsEqual([83, 80, 1]) else { return nil }
+        let packet = ebspToRbsp(Data(body))
+        guard packet.count > 8, let flags = packet.first, flags & 9 == 8 else { return nil }
+        let size = packet.dropFirst().prefix(4).reversed().reduce(0) { ($0 << 8) | Int($1) }
+        return size == packet.count - 8 ? packet : nil
+    }
+
     /// Parse a single NAL unit. If it is an SEI NALU return every
     /// user_data_unregistered payload it carries.
     static func parseSEINALU(_ nalu: Data) -> [Data] {
         guard nalu.count >= 1 else { return [] }
+        if let packet = agoraSpectrum(nalu) { return [packet] }
         let nalHeader = nalu[nalu.startIndex]
         let nalType = nalHeader & 0x1F
         guard nalType == 6 else { return [] }  // 6 = SEI
